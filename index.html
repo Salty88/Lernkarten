@@ -24,6 +24,7 @@
           <div class="segmented segmented-compact" id="practice-mode" role="tablist" aria-label="Übungsart">
             <button class="seg is-active" type="button" role="tab" aria-selected="true" data-mode="heute">Heute <span class="chip-count" id="due-count"></span></button>
             <button class="seg" type="button" role="tab" aria-selected="false" data-mode="frei">Frei</button>
+            <button class="seg" type="button" role="tab" aria-selected="false" data-mode="flash" title="Glossar-Flash: Begriffe auswendig lernen">⚡ Flash</button>
           </div>
         </div>
         <div class="session-bar" id="session-bar" hidden>
@@ -95,6 +96,8 @@
         <p class="empty-text" id="practice-empty-text"></p>
         <div class="form-actions empty-actions" id="practice-empty-actions"></div>
       </div>
+
+      <div class="flash" id="flash-view" hidden></div>
 
     </section>
 

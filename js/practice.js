@@ -9,6 +9,7 @@
  *  - Übungsformen: Klassisch (umdrehen, selbst bewerten), Multiple Choice
  *    (Begriff → Erklärung) und Begriff erkennen (Erklärung → Begriff)
  *  - Tipps und Verweise ins Wissen
+ *  - „⚡ Flash“: Glossar-Flash zum Auswendiglernen der Begriffe (glossar-flash.js)
  */
 
 import { el, button, plural, norm, isAnyModalOpen } from './ui.js';
@@ -29,6 +30,7 @@ import {
   FAECHER,
 } from './wissen-data.js';
 import { openSheet, openMerker, openEntry } from './wissen.js';
+import { showFlash, hideFlash, refreshFlash, handleFlashKey, flashFachOptions, initFlash } from './glossar-flash.js';
 import { today, addDays, getEntry, record, dayStats, nextDueDate, countDue, progressRevision } from './progress.js';
 
 const PREFS_KEY = 'lernkartei.ueben';
@@ -74,7 +76,7 @@ const pr = {
 function loadPrefs() {
   try {
     const p = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
-    if (['heute', 'frei'].includes(p.mode)) pr.mode = p.mode;
+    if (['heute', 'frei', 'flash'].includes(p.mode)) pr.mode = p.mode;
     if (['gemischt', 'mc', 'klassisch'].includes(p.format)) pr.format = p.format;
     if (typeof p.fach === 'string') pr.fach = p.fach;
     if (Number.isInteger(p.newPerDay)) pr.newPerDay = Math.min(200, Math.max(0, p.newPerDay));
@@ -197,6 +199,10 @@ function buildFree() {
  *   sofern sie noch dazugehört (z. B. Lernstand kommt nach dem Start an)
  */
 export function startSession({ keepCurrent = false } = {}) {
+  if (pr.mode === 'flash') {
+    renderPractice();
+    return;
+  }
   const kept = keepCurrent && pr.current && !pr.current.answered ? pr.current : null;
   pr.queue = pr.mode === 'heute' ? buildToday() : buildFree();
   if (kept && pr.queue.includes(kept.card.id)) pr.queue = [kept.card.id, ...pr.queue.filter((id) => id !== kept.card.id)];
@@ -463,6 +469,7 @@ function fachOptions() {
   const present = new Set(cards.map((c) => toFachKey(c.fach)));
   const extra = [...present].filter((k) => k.startsWith('x:')).sort((a, b) => a.localeCompare(b, 'de'));
   const keys = [ALL, ...FAECHER.map((f) => f.id), ...extra];
+  if (pr.mode === 'flash') return flashFachOptions();
   const count = (key) => (pr.mode === 'heute' ? todayCount(key) : cards.filter((c) => inFach(c, key)).length);
   return keys.map((key) => ({
     key,
@@ -484,7 +491,7 @@ function renderFachButton() {
 
 function openFachChoice() {
   openFachSheet({
-    title: pr.mode === 'heute' ? 'Fach wählen · heute fällig' : 'Fach wählen · Karten',
+    title: pr.mode === 'heute' ? 'Fach wählen · heute fällig' : pr.mode === 'flash' ? 'Fach wählen · Begriffe' : 'Fach wählen · Karten',
     getOptions: fachOptions,
     current: pr.fach,
     onPick: setFach,
@@ -501,6 +508,15 @@ export function renderPractice({ animate = true } = {}) {
   $('free-toolbar').hidden = pr.mode !== 'frei';
   $('practice-format').value = pr.format;
   updateDueBadge();
+  if (pr.mode === 'flash') {
+    stopThinking();
+    $('session-bar').hidden = true;
+    $('practice-area').hidden = true;
+    $('practice-empty').hidden = true;
+    showFlash(pr.fach);
+    return;
+  }
+  hideFlash();
   renderSessionBar();
 
   const all = bridge.cards();
@@ -976,6 +992,11 @@ export function renderFilters() {
 export function refreshPractice() {
   if (!bridge) return;
   renderFilters();
+  if (pr.mode === 'flash') {
+    updateDueBadge();
+    refreshFlash();
+    return;
+  }
   // Neu aufbauen bei: neuem Tag, bisher leerer Sitzung oder frisch geladenem Lernstand vor der ersten Antwort
   const untouched = pr.index === 0 && pr.stats.richtig + pr.stats.falsch === 0;
   const freshProgress = pr.mode === 'heute' && untouched && pr.builtRev !== progressRevision();
@@ -1007,6 +1028,7 @@ export function refreshPractice() {
 
 /** Tastenkürzel beim Üben; liefert true, wenn die Taste verarbeitet wurde. */
 export function handlePracticeKey(event) {
+  if (pr.mode === 'flash') return !isAnyModalOpen() && handleFlashKey(event);
   if (isAnyModalOpen() || $('practice-area').hidden || !pr.current) return false;
   const onControl = event.target instanceof HTMLElement && event.target.closest('button, a, select') !== null;
   const key = event.key;
@@ -1071,6 +1093,7 @@ function bindPlan() {
 export function initPractice(b) {
   bridge = b;
   loadPrefs();
+  initFlash();
   document.querySelectorAll('#practice-mode .seg').forEach((seg) => seg.addEventListener('click', () => setMode(seg.dataset.mode)));
   $('practice-format').addEventListener('change', (event) => {
     pr.format = event.target.value;

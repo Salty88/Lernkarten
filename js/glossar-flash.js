@@ -14,6 +14,12 @@
  * ist sicher, wenn er an drei verschiedenen Tagen gewusst war. Ab dem zweiten
  * Tag wechselt die Richtung: Bedeutung sehen, Begriff nennen.
  * Gleich benannte Begriffe eines Fachs zählen als ein Begriff.
+ *
+ * Vollbild: Eine Runde und der „▶ Durchlauf“ laufen über den ganzen Bildschirm
+ * (Kopf und Menüleiste ausgeblendet). Wo der Browser es kann (iPad, Mac,
+ * Android), zusätzlich echtes Vollbild; der Bildschirm bleibt wach (Wake Lock).
+ * Durchlauf: läuft wie ein Bildschirmschoner von selbst (Begriff, Antwort,
+ * nächster Begriff) und zählt nicht für „sicher“. Antippen pausiert.
  */
 
 import { el, button, plural, norm } from './ui.js';
@@ -42,9 +48,13 @@ const fl = {
   missed: new Set(), // nicht auf Anhieb gewusst
   current: null, // { item, dir, phase, rating }
   timer: null,
-  view: 'pick', // pick | run | done
+  view: 'pick', // pick | run | done | auto
   lastTheme: null,
+  gen: 0, // steigt bei jedem Zeichnen; alte Zeitleisten lösen dann nichts mehr aus
+  immersive: false,
+  auto: null, // Durchlauf: { items, index, label, phase, startedAt, paused, elapsed, round }
 };
+let wakeLock = null;
 
 /* ------------------------------------------------------------------ */
 /* Daten                                                               */
@@ -167,6 +177,7 @@ function openItems(theme, repeat) {
 
 function startTheme(theme, { repeat = false } = {}) {
   stopTimer();
+  enterImmersive();
   fl.theme = theme;
   fl.repeat = repeat;
   fl.lastTheme = theme.id;
@@ -247,12 +258,13 @@ function stopTimer() {
  * danach selbst den nächsten Schritt aus. Zählt nach der Uhrzeit, daher stimmt
  * die Zeit auch nach einem Wechsel des Reiters.
  */
-function runCountdown(bar, seconds, waitingLabel, action) {
+function runCountdown(bar, seconds, waitingLabel, action, startedAt = fl.current.startedAt) {
   const cur = fl.current;
+  const gen = fl.gen;
   const fill = bar.querySelector('.flash-lock-fill');
   const label = bar.querySelector('.flash-lock-label');
   fl.timer = startThinkTimer({
-    startedAt: cur.startedAt,
+    startedAt,
     seconds,
     onTick: (remaining, share) => {
       fill.style.width = `${Math.round((1 - share) * 100)}%`;
@@ -260,8 +272,8 @@ function runCountdown(bar, seconds, waitingLabel, action) {
     },
     onDone: () => {
       fl.timer = null;
-      if (fl.current !== cur) return;
-      cur.ready = true;
+      if (gen !== fl.gen) return;
+      if (cur) cur.ready = true;
       action();
     },
   });
@@ -282,8 +294,10 @@ function countdownBar(id) {
 function render() {
   const root = $('flash-view');
   if (!root || root.hidden) return;
-  stopTimer(); // eine laufende Sperre startet beim Neuzeichnen mit derselben Startzeit neu
-  if (fl.view === 'run' && fl.current) renderRun(root);
+  stopTimer(); // eine laufende Zeitleiste startet beim Neuzeichnen mit derselben Startzeit neu
+  fl.gen += 1;
+  if (fl.view === 'auto' && fl.auto) renderAuto(root);
+  else if (fl.view === 'run' && fl.current) renderRun(root);
   else if (fl.view === 'done' && fl.theme) renderDone(root);
   else renderPick(root);
 }
@@ -323,12 +337,22 @@ function renderPick(root) {
   summary.append(el('p', 'flash-summary-text', `${fl.fach === ALL ? 'Alle Fächer' : fachLabel(fl.fach)}: ${safeCount} von ${plural(keys.size, 'Begriff', 'Begriffen')} sicher`), progressBar(keys.size ? safeCount / keys.size : 0));
 
   const parts = [head, summary];
+  const startRow = el('div', 'flash-start-row');
   const last = themes.find((t) => t.id === fl.lastTheme);
   if (last && themeStats(last).open) {
     const resume = button('btn btn-primary flash-resume', `Weiter mit „${last.block.titel}“`, () => startTheme(last));
     resume.id = 'flash-resume';
-    parts.push(resume);
+    startRow.append(resume);
   }
+  const autoAll = button('btn btn-secondary flash-auto-btn', '▶ Durchlauf', () => {
+    const seen = new Set();
+    const items = themes.flatMap((t) => t.items).filter((i) => !seen.has(i.key) && seen.add(i.key));
+    startAuto(items, fl.fach === ALL ? 'Alle Fächer' : fachLabel(fl.fach));
+  });
+  autoAll.id = 'flash-auto-start';
+  autoAll.title = 'Läuft von selbst wie ein Bildschirmschoner; zählt nicht für „sicher“';
+  startRow.append(autoAll);
+  parts.push(startRow);
 
   // Nach Merker gruppiert
   const groups = new Map();
@@ -364,21 +388,8 @@ function renderPick(root) {
   root.replaceChildren(...parts);
 }
 
-function renderRun(root) {
-  const cur = fl.current;
-  const { item, dir, phase } = cur;
-  const total = fl.roundKeys.length;
-  const pendingKeys = new Set(fl.queue.map((i) => i.key));
-  if (!(phase === 'nachlesen' && cur.rating === 'ja')) pendingKeys.add(item.key);
-  const doneCount = total - pendingKeys.size;
-
-  const top = el('div', 'flash-top');
-  const back = button('btn btn-small btn-secondary', '‹ Themen', () => quitRound());
-  back.id = 'flash-quit';
-  top.append(back, el('span', 'flash-count', `${doneCount} / ${total} gewusst`));
-  const meter = progressBar(total ? doneCount / total : 0);
-  meter.classList.add('flash-round-meter');
-
+/** Karte eines Begriffs; die Antwort ist ab der Phase nach „denken“ sichtbar. */
+function buildCard(item, dir, phase) {
   const card = el('article', `flash-card flash-${dir}`);
   card.id = 'flash-card';
   card.dataset.phase = phase;
@@ -414,6 +425,25 @@ function renderRun(root) {
     }
     card.append(answer);
   }
+  return card;
+}
+
+function renderRun(root) {
+  const cur = fl.current;
+  const { item, dir, phase } = cur;
+  const total = fl.roundKeys.length;
+  const pendingKeys = new Set(fl.queue.map((i) => i.key));
+  if (!(phase === 'nachlesen' && cur.rating === 'ja')) pendingKeys.add(item.key);
+  const doneCount = total - pendingKeys.size;
+
+  const top = el('div', 'flash-top');
+  const back = button('btn btn-small btn-secondary', '‹ Themen', () => quitRound());
+  back.id = 'flash-quit';
+  top.append(back, el('span', 'flash-count', `${doneCount} / ${total} gewusst`));
+  const meter = progressBar(total ? doneCount / total : 0);
+  meter.classList.add('flash-round-meter');
+
+  const card = buildCard(item, dir, phase);
 
   const actions = el('div', 'flash-actions');
   if (phase === 'denken') {
@@ -485,6 +515,7 @@ function renderDone(root) {
     actions.append(more);
   }
   actions.append(
+    button('btn btn-secondary', '▶ Durchlauf dieses Thema', () => startAuto(theme.items, theme.block.titel)),
     button('btn btn-secondary', 'Trotzdem wiederholen', () => startTheme(theme, { repeat: true })),
     button(`btn ${stats.open ? 'btn-secondary' : 'btn-primary'}`, 'Anderes Thema', () => quitRound()),
   );
@@ -494,10 +525,160 @@ function renderDone(root) {
 
 function quitRound() {
   stopTimer();
+  exitImmersive();
   fl.current = null;
+  fl.auto = null;
   fl.queue = [];
   fl.view = 'pick';
   render();
+}
+
+/* ------------------------------------------------------------------ */
+/* Durchlauf (Bildschirmschoner)                                       */
+/* ------------------------------------------------------------------ */
+
+/** Reihenfolge: noch nicht sichere Begriffe zuerst, jeweils gemischt. */
+function autoOrder(items) {
+  return [...shuffle(items.filter((i) => !isTermSafe(i.key))), ...shuffle(items.filter((i) => isTermSafe(i.key)))];
+}
+
+function startAuto(items, label) {
+  if (!items.length) return;
+  stopTimer();
+  enterImmersive();
+  fl.current = null;
+  fl.auto = { items: autoOrder(items), index: 0, label, phase: 'denken', startedAt: Date.now(), paused: false, elapsed: 0, round: 1 };
+  fl.view = 'auto';
+  render();
+  window.scrollTo(0, 0);
+}
+
+function autoAdvance() {
+  const a = fl.auto;
+  if (!a) return;
+  if (a.phase === 'denken') {
+    a.phase = 'nachlesen';
+  } else {
+    a.phase = 'denken';
+    a.index += 1;
+    if (a.index >= a.items.length) {
+      a.items = autoOrder(a.items);
+      a.index = 0;
+      a.round += 1;
+    }
+  }
+  a.startedAt = Date.now();
+  render();
+}
+
+function toggleAutoPause() {
+  const a = fl.auto;
+  if (!a) return;
+  if (a.paused) {
+    a.paused = false;
+    a.startedAt = Date.now() - a.elapsed;
+  } else {
+    a.paused = true;
+    a.elapsed = Math.min(Date.now() - a.startedAt, (a.phase === 'denken' ? FLASH_THINK_SECONDS : FLASH_READ_SECONDS) * 1000);
+  }
+  render();
+}
+
+function renderAuto(root) {
+  const a = fl.auto;
+  const item = a.items[a.index];
+  const dir = directionFor(item);
+  const top = el('div', 'flash-top');
+  const quit = button('btn btn-small btn-secondary', '✕ Beenden', () => quitRound());
+  quit.id = 'flash-auto-quit';
+  top.append(quit, el('span', 'flash-count', `▶ ${a.label} · ${a.index + 1} / ${a.items.length}${a.round > 1 ? ` · Runde ${a.round}` : ''}`));
+  const meter = progressBar((a.index + (a.phase === 'nachlesen' ? 0.5 : 0)) / a.items.length);
+  meter.classList.add('flash-round-meter');
+
+  const card = buildCard(item, dir, a.phase);
+  card.classList.add('flash-auto-card');
+  card.addEventListener('click', toggleAutoPause);
+  const actions = el('div', 'flash-actions');
+  const bar = countdownBar('flash-auto-bar');
+  bar.addEventListener('click', toggleAutoPause);
+  actions.append(bar);
+  root.replaceChildren(top, meter, card, actions, keyHint('Antippen oder Leertaste: Pause · Läuft von selbst und zählt nicht für „sicher“.'));
+  const seconds = a.phase === 'denken' ? FLASH_THINK_SECONDS : FLASH_READ_SECONDS;
+  const waiting = a.phase === 'denken' ? 'Nachdenken …' : 'Nachlesen …';
+  if (a.paused) {
+    bar.classList.add('is-paused');
+    bar.querySelector('.flash-lock-fill').style.width = `${Math.round((a.elapsed / (seconds * 1000)) * 100)}%`;
+    bar.querySelector('.flash-lock-label').textContent = '⏸ Pause · antippen zum Fortsetzen';
+    return;
+  }
+  runCountdown(bar, seconds, waiting, autoAdvance, a.startedAt);
+}
+
+/* ------------------------------------------------------------------ */
+/* Vollbild und wacher Bildschirm                                      */
+/* ------------------------------------------------------------------ */
+
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator && document.visibilityState === 'visible' && fl.immersive) {
+      wakeLock = await navigator.wakeLock.request('screen');
+    }
+  } catch {
+    wakeLock = null; // nicht erlaubt oder nicht unterstützt: läuft trotzdem
+  }
+}
+
+/** Das System gibt den Wake Lock beim Verlassen der Seite frei; beim Zurückkommen neu anfordern. */
+function onVisibility() {
+  if (fl.immersive && document.visibilityState === 'visible') requestWakeLock();
+}
+
+function fullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+/** Muss aus einem Antippen heraus aufgerufen werden (Vorgabe der Browser für Vollbild). */
+function enterImmersive() {
+  if (fl.immersive) return;
+  fl.immersive = true;
+  document.body.classList.add('flash-immersive');
+  const root = document.documentElement;
+  const request = root.requestFullscreen || root.webkitRequestFullscreen;
+  if (request && !fullscreenElement()) {
+    try {
+      const result = request.call(root);
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch {
+      /* iPhone: kein echtes Vollbild, die Ansicht füllt trotzdem den Bildschirm */
+    }
+  }
+  requestWakeLock();
+  document.addEventListener('visibilitychange', onVisibility);
+}
+
+function exitImmersive() {
+  if (!fl.immersive) return;
+  fl.immersive = false;
+  document.body.classList.remove('flash-immersive');
+  document.removeEventListener('visibilitychange', onVisibility);
+  if (wakeLock) {
+    wakeLock.release().catch(() => {});
+    wakeLock = null;
+  }
+  const exit = document.exitFullscreen || document.webkitExitFullscreen;
+  if (fullscreenElement() && exit) {
+    try {
+      const result = exit.call(document);
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch {
+      /* nichts zu tun */
+    }
+  }
+}
+
+/** Ist gerade eine Runde oder ein Durchlauf im Vollbild aktiv? */
+export function isFlashImmersive() {
+  return fl.immersive;
 }
 
 /* ------------------------------------------------------------------ */
@@ -517,6 +698,7 @@ export function showFlash(fach) {
 
 export function hideFlash() {
   stopTimer();
+  exitImmersive();
   const root = $('flash-view');
   if (root) root.hidden = true;
 }
@@ -525,6 +707,7 @@ export function hideFlash() {
 export function refreshFlash() {
   const root = $('flash-view');
   if (!root || root.hidden) return;
+  if (fl.view === 'auto') return;
   if (fl.view === 'run' && fl.current) {
     // Thema gelöscht oder umbenannt: Runde beenden
     if (!collectThemes().some((t) => t.id === fl.theme.id)) quitRound();
@@ -535,9 +718,20 @@ export function refreshFlash() {
 
 /** Tastatur: 1–3 bewerten (Aufdecken und Weiter laufen von selbst). */
 export function handleFlashKey(event) {
+  const key = event.key;
+  if (key === 'Escape' && fl.immersive) {
+    quitRound();
+    return true;
+  }
+  if (fl.view === 'auto') {
+    if (key === ' ' || key === 'Enter') {
+      toggleAutoPause();
+      return true;
+    }
+    return false;
+  }
   const cur = fl.current;
   if (fl.view !== 'run' || !cur) return false;
-  const key = event.key;
   if (cur.phase === 'bewerten' && ['1', '2', '3'].includes(key)) {
     rate({ 1: 'nein', 2: 'halb', 3: 'ja' }[key]);
     return true;

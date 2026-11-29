@@ -1,0 +1,10 @@
+{
+  "name": "Lernkartei",
+  "short_name": "Lernkartei",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f6fb",
+  "theme_color": "#f5f6fb",
+  "lang": "de"
+}

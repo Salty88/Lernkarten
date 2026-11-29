@@ -11,8 +11,10 @@
  *
  * „Nicht“ kommt in derselben Runde nach wenigen Begriffen wieder, „halb“ etwas
  * später. Die Runde endet, wenn jeder Begriff einmal gewusst war. Ein Begriff
- * ist sicher, wenn er an drei verschiedenen Tagen gewusst war. Ab dem zweiten
- * Tag wechselt die Richtung: Bedeutung sehen, Begriff nennen.
+ * ist sicher, wenn er an drei verschiedenen Tagen gewusst war. Abgefragt wird
+ * immer vorwärts: Begriff sehen, Bedeutung nennen.
+ * Begriffe pro Runde wählbar (10, 20, 30, 50). „🎲 Würfelmix“: zufällige offene
+ * Begriffe aus allen Themen des gewählten Fachs.
  * Gleich benannte Begriffe eines Fachs zählen als ein Begriff.
  *
  * Vollbild: Eine Runde und der „▶ Durchlauf“ laufen über den ganzen Bildschirm
@@ -32,6 +34,7 @@ import { getTerm, isTermSafe, termKnownToday, recordTerm, TERM_SAFE_DAYS } from 
 export const FLASH_THINK_SECONDS = 5;
 export const FLASH_READ_SECONDS = 5;
 export const FLASH_ROUND_SIZE = 10;
+export const ROUND_SIZES = [10, 20, 30, 50];
 const AGAIN_GAP = 3; // „nicht“: nach so vielen Begriffen wieder
 const HALF_GAP = 6; // „halb“: etwas später wieder
 const PREFS_KEY = 'lernkartei.flash';
@@ -46,10 +49,11 @@ const fl = {
   queue: [],
   roundKeys: [],
   missed: new Set(), // nicht auf Anhieb gewusst
-  current: null, // { item, dir, phase, rating }
+  current: null, // { item, phase, rating }
   timer: null,
   view: 'pick', // pick | run | done | auto
   lastTheme: null,
+  size: FLASH_ROUND_SIZE, // Begriffe pro Runde
   gen: 0, // steigt bei jedem Zeichnen; alte Zeitleisten lösen dann nichts mehr aus
   immersive: false,
   auto: null, // Durchlauf: { items, index, label, phase, startedAt, paused, elapsed, round }
@@ -120,19 +124,6 @@ function bare(text) {
   return plainText(String(text || '')).replace(/^\s*\[(Ergänzung|Korrektur)\]\s*/i, '').trim();
 }
 
-const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/** Rückwärts-Richtung: den gesuchten Begriff in der Bedeutung verdecken. */
-function maskTerm(text, item) {
-  let result = bare(text);
-  const names = [item.g.begriff, ...(item.g.kuerzel || []), ...(item.g.synonyme || [])]
-    .map((n) => n.replace(/\s*\(.*?\)\s*/g, ' ').trim())
-    .filter((n) => n.length >= 3)
-    .sort((a, b) => b.length - a.length);
-  for (const name of names) result = result.replace(new RegExp(escapeRe(name), 'gi'), '…');
-  return result;
-}
-
 /* ------------------------------------------------------------------ */
 /* Einstellungen pro Gerät                                             */
 /* ------------------------------------------------------------------ */
@@ -141,6 +132,7 @@ function loadPrefs() {
   try {
     const p = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
     if (typeof p.lastTheme === 'string') fl.lastTheme = p.lastTheme;
+    if (ROUND_SIZES.includes(p.size)) fl.size = p.size;
   } catch {
     /* Standardwerte */
   }
@@ -148,7 +140,7 @@ function loadPrefs() {
 
 function savePrefs() {
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ lastTheme: fl.lastTheme }));
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ lastTheme: fl.lastTheme, size: fl.size }));
   } catch {
     /* nur Komfort */
   }
@@ -167,12 +159,25 @@ function shuffle(items) {
   return result;
 }
 
-/** Offene Begriffe eines Themas: begonnene zuerst, dann neue in Glossar-Reihenfolge. */
+/**
+ * Offene Begriffe eines Themas: begonnene zuerst, dann neue in Glossar-Reihenfolge.
+ * Würfelmix: offene Begriffe zufällig gemischt.
+ */
 function openItems(theme, repeat) {
-  if (repeat) return theme.items.slice();
+  if (repeat) return theme.mix ? shuffle(theme.items) : theme.items.slice();
   const open = theme.items.filter((i) => !isTermSafe(i.key) && !termKnownToday(i.key));
+  if (theme.mix) return shuffle(open);
   const started = open.filter((i) => getTerm(i.key));
   return [...started, ...open.filter((i) => !getTerm(i.key))];
+}
+
+/** Würfelmix über alle Themen des gewählten Fachs (gleich benannte Begriffe einmal). */
+function diceTheme() {
+  const seen = new Set();
+  const items = themesFor(fl.fach)
+    .flatMap((t) => t.items)
+    .filter((i) => !seen.has(i.key) && seen.add(i.key));
+  return { id: `mix|${fl.fach}`, mix: true, fach: fl.fach, block: { titel: '🎲 Würfelmix' }, items };
 }
 
 function startTheme(theme, { repeat = false } = {}) {
@@ -180,9 +185,9 @@ function startTheme(theme, { repeat = false } = {}) {
   enterImmersive();
   fl.theme = theme;
   fl.repeat = repeat;
-  fl.lastTheme = theme.id;
+  if (!theme.mix) fl.lastTheme = theme.id;
   savePrefs();
-  const items = openItems(theme, repeat).slice(0, FLASH_ROUND_SIZE);
+  const items = openItems(theme, repeat).slice(0, fl.size);
   if (!items.length) {
     fl.view = 'done';
     fl.queue = [];
@@ -197,13 +202,6 @@ function startTheme(theme, { repeat = false } = {}) {
   nextItem();
 }
 
-/** Richtung: am ersten Tag Begriff → Bedeutung, danach abwechselnd. */
-function directionFor(item) {
-  const entry = getTerm(item.key);
-  const days = entry ? entry.t.length : 0;
-  return days % 2 === 1 ? 'rueck' : 'vor';
-}
-
 function nextItem() {
   stopTimer();
   const item = fl.queue.shift();
@@ -213,7 +211,7 @@ function nextItem() {
     render();
     return;
   }
-  fl.current = { item, dir: directionFor(item), phase: 'denken', rating: null, startedAt: Date.now() };
+  fl.current = { item, phase: 'denken', rating: null, startedAt: Date.now() };
   render();
   window.scrollTo(0, 0);
 }
@@ -352,7 +350,28 @@ function renderPick(root) {
   autoAll.id = 'flash-auto-start';
   autoAll.title = 'Läuft von selbst wie ein Bildschirmschoner; zählt nicht für „sicher“';
   startRow.append(autoAll);
+  const dice = button('btn btn-secondary flash-dice-btn', '🎲 Würfelmix', () => startTheme(diceTheme()));
+  dice.id = 'flash-dice';
+  dice.title = 'Zufällige offene Begriffe aus allen Themen, gewertet wie eine Runde';
+  startRow.append(dice);
   parts.push(startRow);
+
+  const sizeRow = el('label', 'flash-size');
+  sizeRow.append(el('span', 'flash-size-label', 'Begriffe pro Runde'));
+  const select = el('select', 'select select-compact');
+  select.id = 'flash-size';
+  for (const n of ROUND_SIZES) {
+    const option = el('option', null, String(n));
+    option.value = String(n);
+    select.append(option);
+  }
+  select.value = String(fl.size);
+  select.addEventListener('change', () => {
+    fl.size = ROUND_SIZES.includes(Number(select.value)) ? Number(select.value) : FLASH_ROUND_SIZE;
+    savePrefs();
+  });
+  sizeRow.append(select);
+  parts.push(sizeRow);
 
   // Nach Merker gruppiert
   const groups = new Map();
@@ -389,33 +408,25 @@ function renderPick(root) {
 }
 
 /** Karte eines Begriffs; die Antwort ist ab der Phase nach „denken“ sichtbar. */
-function buildCard(item, dir, phase) {
-  const card = el('article', `flash-card flash-${dir}`);
+function buildCard(item, phase) {
+  const card = el('article', 'flash-card');
   card.id = 'flash-card';
   card.dataset.phase = phase;
   const tags = el('div', 'card-tags');
   tags.append(el('span', 'tag tag-fach', fachLabel(item.merker.fach)), el('span', 'tag', item.block.titel));
   const entry = getTerm(item.key);
   const days = entry ? entry.t.length : 0;
-  tags.append(el('span', 'tag tag-stage', isTermSafe(item.key) ? '✓ sicher' : days ? `Tag ${days} von ${TERM_SAFE_DAYS}` : 'Neu'));
+  tags.append(el('span', 'tag tag-stage', isTermSafe(item.key) ? '✓ sicher' : days || entry ? `Tag ${days} von ${TERM_SAFE_DAYS}` : 'Neu'));
   card.append(tags);
 
-  if (dir === 'vor') {
-    card.append(el('span', 'face-label', 'Begriff'), el('p', 'flash-front', item.g.begriff));
-  } else {
-    card.append(el('span', 'face-label', 'Welcher Begriff ist gemeint?'), el('p', 'flash-front flash-front-text', maskTerm(item.g.kurz, item) || '…'));
-  }
+  card.append(el('span', 'face-label', 'Begriff'), el('p', 'flash-front', item.g.begriff));
 
   if (phase !== 'denken') {
     const answer = el('div', 'flash-answer');
     answer.id = 'flash-answer';
-    if (dir === 'vor') {
-      const main = el('p', 'flash-main');
-      main.append(renderInline(item.g.kurz));
-      answer.append(el('span', 'face-label', 'Bedeutung'), main);
-    } else {
-      answer.append(el('span', 'face-label', 'Begriff'), el('p', 'flash-main flash-main-term', item.g.begriff));
-    }
+    const main = el('p', 'flash-main');
+    main.append(renderInline(item.g.kurz));
+    answer.append(el('span', 'face-label', 'Bedeutung'), main);
     const extra = [...(item.g.kuerzel || []), ...(item.g.synonyme || [])];
     if (extra.length) answer.append(el('p', 'flash-alias', `Auch: ${extra.join(', ')}`));
     if (item.g.funktion) {
@@ -430,7 +441,7 @@ function buildCard(item, dir, phase) {
 
 function renderRun(root) {
   const cur = fl.current;
-  const { item, dir, phase } = cur;
+  const { item, phase } = cur;
   const total = fl.roundKeys.length;
   const pendingKeys = new Set(fl.queue.map((i) => i.key));
   if (!(phase === 'nachlesen' && cur.rating === 'ja')) pendingKeys.add(item.key);
@@ -443,7 +454,7 @@ function renderRun(root) {
   const meter = progressBar(total ? doneCount / total : 0);
   meter.classList.add('flash-round-meter');
 
-  const card = buildCard(item, dir, phase);
+  const card = buildCard(item, phase);
 
   const actions = el('div', 'flash-actions');
   if (phase === 'denken') {
@@ -587,7 +598,6 @@ function toggleAutoPause() {
 function renderAuto(root) {
   const a = fl.auto;
   const item = a.items[a.index];
-  const dir = directionFor(item);
   const top = el('div', 'flash-top');
   const quit = button('btn btn-small btn-secondary', '✕ Beenden', () => quitRound());
   quit.id = 'flash-auto-quit';
@@ -595,7 +605,7 @@ function renderAuto(root) {
   const meter = progressBar((a.index + (a.phase === 'nachlesen' ? 0.5 : 0)) / a.items.length);
   meter.classList.add('flash-round-meter');
 
-  const card = buildCard(item, dir, a.phase);
+  const card = buildCard(item, a.phase);
   card.classList.add('flash-auto-card');
   card.addEventListener('click', toggleAutoPause);
   const actions = el('div', 'flash-actions');
@@ -710,7 +720,7 @@ export function refreshFlash() {
   if (fl.view === 'auto') return;
   if (fl.view === 'run' && fl.current) {
     // Thema gelöscht oder umbenannt: Runde beenden
-    if (!collectThemes().some((t) => t.id === fl.theme.id)) quitRound();
+    if (!fl.theme.mix && !collectThemes().some((t) => t.id === fl.theme.id)) quitRound();
     return;
   }
   render();

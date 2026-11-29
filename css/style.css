@@ -3046,7 +3046,6 @@ details.gap-suggestions > summary { cursor: pointer; margin-bottom: 8px; }
   overflow-wrap: anywhere;
 }
 
-.flash-front-text { font-size: 1.15rem; font-weight: 600; color: var(--text); }
 
 .flash-answer {
   display: flex;
@@ -3060,7 +3059,6 @@ details.gap-suggestions > summary { cursor: pointer; margin-bottom: 8px; }
 .flash-card[data-phase="bewerten"] .flash-answer { animation: flash-in 0.25s ease; }
 
 .flash-main { margin: 0 0 8px; font-size: 1.1rem; line-height: 1.45; }
-.flash-main-term { font-size: 1.4rem; font-weight: 700; color: var(--accent); }
 .flash-alias { margin: -4px 0 8px; font-size: 0.85rem; color: var(--muted); }
 .flash-sub { margin: 0; color: var(--muted); line-height: 1.45; }
 
@@ -3142,7 +3140,21 @@ details.gap-suggestions > summary { cursor: pointer; margin-bottom: 8px; }
 
 .flash-start-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .flash-start-row .flash-resume { flex: 1 1 220px; width: auto; margin-bottom: 0; }
-.flash-start-row .flash-auto-btn { flex: 1 1 140px; min-height: 48px; }
+.flash-start-row .flash-auto-btn,
+.flash-start-row .flash-dice-btn { flex: 1 1 140px; min-height: 48px; }
+
+.flash-size {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -4px 0 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-weight: 600;
+}
 
 body.flash-immersive { overflow: hidden; }
 body.flash-immersive .practice-sticky,
@@ -3170,12 +3182,11 @@ body.flash-immersive #flash-view > * {
 
 body.flash-immersive .flash-card { flex: 1 0 auto; justify-content: center; min-height: 45vh; padding: clamp(20px, 4vw, 48px); }
 body.flash-immersive .flash-front { font-size: clamp(1.8rem, 6vw, 3.2rem); }
-body.flash-immersive .flash-front-text { font-size: clamp(1.25rem, 3.6vw, 2rem); }
 body.flash-immersive .flash-main { font-size: clamp(1.15rem, 3.2vw, 1.75rem); }
-body.flash-immersive .flash-main-term { font-size: clamp(1.5rem, 4.6vw, 2.6rem); }
 body.flash-immersive .flash-sub { font-size: clamp(1rem, 2.4vw, 1.3rem); }
 body.flash-immersive .flash-done { margin-top: auto; margin-bottom: auto; }
 
 .flash-auto-card { cursor: pointer; }
 .flash-lock.is-paused { filter: saturate(0.25); cursor: pointer; }
 #flash-auto-bar { cursor: pointer; }
+.flash-size .select { flex: 0 0 auto; width: auto; min-width: 88px; }

@@ -1,4 +1,4 @@
-// Glossar-Flash: Themenwahl, Denkzeit, Bewerten, Nachlesen, Wiederholen, Speichern, Richtungswechsel,
+// Glossar-Flash: Themenwahl, Denkzeit, Bewerten, Nachlesen, Wiederholen, Speichern, immer vorwärts,
 // Vollbild, wacher Bildschirm, Durchlauf, Browser ohne Vollbild (iPhone), Home-Bildschirm-Manifest
 import { startApp, check, finish } from './harness.mjs';
 
@@ -125,7 +125,7 @@ try {
   await page.waitForTimeout(500);
   check('Durchlauf speichert keinen Lernstand', repo.text(file) === savedBefore);
 
-  // Nächster Tag: Richtung wechselt (Bedeutung sehen, Begriff nennen)
+  // Nächster Tag: Abfrage bleibt vorwärts (Begriff sehen, Bedeutung nennen)
   await page.clock.setSystemTime((await page.evaluate(() => Date.now())) + 86400000);
   await page.click('#practice-mode .seg[data-mode="heute"]');
   await run(200);
@@ -134,9 +134,9 @@ try {
   check('Neuer Tag: wieder offen', (await page.locator('.flash-theme').first().textContent()).includes('4 offen'));
   await page.locator('.flash-theme').first().click();
   await run(200);
-  check('Richtung gewechselt', (await page.textContent('#flash-card .face-label')) === 'Welcher Begriff ist gemeint?');
+  check('Tag 2: Abfrage bleibt vorwärts', (await page.textContent('#flash-card .face-label')) === 'Begriff');
   await run(5200);
-  check('Rückwärts: Begriff als Antwort', (await page.textContent('#flash-answer .face-label')) === 'Begriff');
+  check('Tag 2: Bedeutung als Antwort', (await page.textContent('#flash-answer .face-label')) === 'Bedeutung');
 
   await page.reload();
   await page.waitForTimeout(500);

@@ -270,6 +270,29 @@ try {
   const wl2 = await page.evaluate(() => window.__wl);
   check('Nach dem Beenden kein neuer Wake Lock', wl2.req === 2 && wl2.rel >= 1, JSON.stringify(wl2));
 
+  /* ---------- Sekunden je Schritt: 5, 8, 10, 12 ---------- */
+  const secondOptions = await page.$$eval('#flash-seconds option', (o) => o.map((x) => x.value).join(','));
+  check('Sekunden je Schritt: 5, 8, 10, 12 (Standard 5)', secondOptions === '5,8,10,12' && (await page.inputValue('#flash-seconds')) === '5', secondOptions);
+  await page.selectOption('#flash-seconds', '12');
+  await run(100);
+  check('Beschreibung zeigt die gewählte Zeit', (await page.textContent('.flash-lead')).includes('12 Sekunden nachdenken'));
+  await page.click(BIG);
+  await run(200);
+  await page.click('#flash-done .btn:has-text("Trotzdem wiederholen")');
+  await run(200);
+  await run(11500);
+  check('12 s: nach 11,7 s noch Nachdenken', (await phase()) === 'denken');
+  await run(600);
+  check('12 s: Antwort nach 12 s', (await phase()) === 'bewerten');
+  await page.keyboard.press('3');
+  await run(11500);
+  check('12 s: nach 11,5 s noch Nachlesen', (await phase()) === 'nachlesen');
+  await run(700);
+  check('12 s: nächster Begriff nach 12 s', (await phase()) === 'denken');
+  await page.click('#flash-quit');
+  await run(200);
+  check('Sekunden je Schritt bleibt gespeichert', (await page.evaluate(() => JSON.parse(localStorage.getItem('lernkartei.flash')).seconds)) === 12 && (await page.inputValue('#flash-seconds')) === '12');
+
   check('Keine Fehler in der Konsole', errors.length === 0, errors.join(' | '));
 } finally {
   await app.close();

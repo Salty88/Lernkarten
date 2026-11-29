@@ -31,8 +31,9 @@ import { store, fachLabel, fachName, FAECHER } from './wissen-data.js';
 import { fachIcon } from './fach-sheet.js';
 import { getTerm, isTermSafe, termKnownToday, recordTerm, TERM_SAFE_DAYS } from './progress.js';
 
-export const FLASH_THINK_SECONDS = 5;
-export const FLASH_READ_SECONDS = 5;
+/** Sekunden je Schritt (Nachdenken und Nachlesen), wählbar; Standard 5. */
+export const FLASH_SECONDS = 5;
+export const SECOND_CHOICES = [5, 8, 10, 12];
 export const FLASH_ROUND_SIZE = 10;
 export const ROUND_SIZES = [10, 20, 30, 50];
 const AGAIN_GAP = 3; // „nicht“: nach so vielen Begriffen wieder
@@ -54,6 +55,7 @@ const fl = {
   view: 'pick', // pick | run | done | auto
   lastTheme: null,
   size: FLASH_ROUND_SIZE, // Begriffe pro Runde
+  seconds: FLASH_SECONDS, // Sekunden je Schritt
   gen: 0, // steigt bei jedem Zeichnen; alte Zeitleisten lösen dann nichts mehr aus
   immersive: false,
   auto: null, // Durchlauf: { items, index, label, phase, startedAt, paused, elapsed, round }
@@ -133,6 +135,7 @@ function loadPrefs() {
     const p = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
     if (typeof p.lastTheme === 'string') fl.lastTheme = p.lastTheme;
     if (ROUND_SIZES.includes(p.size)) fl.size = p.size;
+    if (SECOND_CHOICES.includes(p.seconds)) fl.seconds = p.seconds;
   } catch {
     /* Standardwerte */
   }
@@ -140,7 +143,7 @@ function loadPrefs() {
 
 function savePrefs() {
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ lastTheme: fl.lastTheme, size: fl.size }));
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ lastTheme: fl.lastTheme, size: fl.size, seconds: fl.seconds }));
   } catch {
     /* nur Komfort */
   }
@@ -308,6 +311,28 @@ function progressBar(share) {
   return track;
 }
 
+/** Auswahlzeile (z. B. Begriffe pro Runde, Sekunden je Schritt), pro Gerät gespeichert. */
+function settingRow(id, label, choices, current, format, apply) {
+  const row = el('label', 'flash-size');
+  row.append(el('span', 'flash-size-label', label));
+  const select = el('select', 'select select-compact');
+  select.id = id;
+  for (const n of choices) {
+    const option = el('option', null, format(n));
+    option.value = String(n);
+    select.append(option);
+  }
+  select.value = String(current);
+  select.addEventListener('change', () => {
+    const value = Number(select.value);
+    if (!choices.includes(value)) return;
+    apply(value);
+    savePrefs();
+  });
+  row.append(select);
+  return row;
+}
+
 function renderPick(root) {
   stopTimer();
   fl.view = 'pick';
@@ -315,7 +340,7 @@ function renderPick(root) {
   const head = el('div', 'flash-intro');
   head.append(
     el('h2', 'flash-title', '⚡ Glossar-Flash'),
-    el('p', 'flash-lead', `Begriffe auswendig lernen: Begriff sehen, ${FLASH_THINK_SECONDS} Sekunden nachdenken, die Antwort erscheint von selbst. Bewerten, ${FLASH_READ_SECONDS} Sekunden nachlesen, dann kommt der nächste Begriff. Sicher ist ein Begriff nach ${TERM_SAFE_DAYS} Tagen.`),
+    el('p', 'flash-lead', `Begriffe auswendig lernen: Begriff sehen, ${fl.seconds} Sekunden nachdenken, die Antwort erscheint von selbst. Bewerten, ${fl.seconds} Sekunden nachlesen, dann kommt der nächste Begriff. Sicher ist ein Begriff nach ${TERM_SAFE_DAYS} Tagen.`),
   );
 
   if (!themes.length) {
@@ -356,22 +381,15 @@ function renderPick(root) {
   startRow.append(dice);
   parts.push(startRow);
 
-  const sizeRow = el('label', 'flash-size');
-  sizeRow.append(el('span', 'flash-size-label', 'Begriffe pro Runde'));
-  const select = el('select', 'select select-compact');
-  select.id = 'flash-size';
-  for (const n of ROUND_SIZES) {
-    const option = el('option', null, String(n));
-    option.value = String(n);
-    select.append(option);
-  }
-  select.value = String(fl.size);
-  select.addEventListener('change', () => {
-    fl.size = ROUND_SIZES.includes(Number(select.value)) ? Number(select.value) : FLASH_ROUND_SIZE;
-    savePrefs();
-  });
-  sizeRow.append(select);
-  parts.push(sizeRow);
+  parts.push(
+    settingRow('flash-size', 'Begriffe pro Runde', ROUND_SIZES, fl.size, String, (n) => {
+      fl.size = n;
+    }),
+    settingRow('flash-seconds', 'Sekunden je Schritt', SECOND_CHOICES, fl.seconds, (n) => `${n} s`, (n) => {
+      fl.seconds = n;
+      renderPick(root); // Beschreibung oben zeigt die neue Zeit
+    }),
+  );
 
   // Nach Merker gruppiert
   const groups = new Map();
@@ -463,8 +481,8 @@ function renderRun(root) {
   if (phase === 'denken') {
     const bar = countdownBar('flash-think');
     actions.append(bar);
-    root.replaceChildren(top, meter, card, actions, keyHint(`Die Antwort erscheint nach ${FLASH_THINK_SECONDS} Sekunden von selbst. Leertaste: Pause`));
-    runCountdown(bar, FLASH_THINK_SECONDS, 'Nachdenken …', reveal);
+    root.replaceChildren(top, meter, card, actions, keyHint(`Die Antwort erscheint nach ${fl.seconds} Sekunden von selbst. Leertaste: Pause`));
+    runCountdown(bar, fl.seconds, 'Nachdenken …', reveal);
     return;
   }
   if (phase === 'bewerten') {
@@ -493,8 +511,8 @@ function renderRun(root) {
         : '✗ Noch nicht. Kommt gleich noch einmal.';
   const bar = countdownBar('flash-read');
   actions.append(result, bar);
-  root.replaceChildren(top, meter, card, actions, keyHint(`Der nächste Begriff kommt nach ${FLASH_READ_SECONDS} Sekunden von selbst. Leertaste: Pause`));
-  runCountdown(bar, FLASH_READ_SECONDS, 'Nachlesen …', next);
+  root.replaceChildren(top, meter, card, actions, keyHint(`Der nächste Begriff kommt nach ${fl.seconds} Sekunden von selbst. Leertaste: Pause`));
+  runCountdown(bar, fl.seconds, 'Nachlesen …', next);
 }
 
 function keyHint(text) {
@@ -525,7 +543,7 @@ function pausedBar(id, share, onResume) {
   return bar;
 }
 
-const phaseSeconds = (phase) => (phase === 'denken' ? FLASH_THINK_SECONDS : FLASH_READ_SECONDS);
+const phaseSeconds = () => fl.seconds;
 
 /** Runde anhalten oder fortsetzen; die schon gelaufene Zeit bleibt erhalten. */
 function toggleRunPause() {

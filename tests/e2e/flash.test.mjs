@@ -24,39 +24,33 @@ try {
 
   await page.locator('.flash-theme').first().click();
   await run(200);
-  check('Runde startet mit Denkzeit', (await phase()) === 'denken' && (await page.isDisabled('#flash-reveal')) && (await page.textContent('#flash-reveal')).includes('Nachdenken'));
+  check('Runde startet mit Denkzeit', (await phase()) === 'denken' && (await page.textContent('#flash-think')).includes('Nachdenken'));
+  check('Kein Aufdecken-Knopf', (await page.locator('#flash-view button:has-text("Aufdecken")').count()) === 0);
   check('Begriff vorne, Antwort verdeckt', (await page.textContent('#flash-card .face-label')) === 'Begriff' && (await page.locator('#flash-answer').count()) === 0);
   await page.click('#flash-card', { force: true });
-  await run(100);
-  check('Aufdecken vor Ablauf gesperrt', (await phase()) === 'denken');
-  await run(5200);
-  check('Nach 5 s aufdeckbar', !(await page.isDisabled('#flash-reveal')) && (await page.textContent('#flash-reveal')).trim() === 'Aufdecken');
   await page.keyboard.press(' ');
   await run(100);
-  check('Bedeutung und Wofür sichtbar', (await phase()) === 'bewerten' && (await page.isVisible('#flash-answer')) && (await page.textContent('#flash-answer')).includes('Bedeutung'));
+  check('Antwort nicht vorzeitig', (await phase()) === 'denken');
+  await run(5200);
+  check('Antwort erscheint nach 5 s von selbst', (await phase()) === 'bewerten' && (await page.isVisible('#flash-answer')) && (await page.textContent('#flash-answer')).includes('Bedeutung'));
 
   const firstTerm = (await page.textContent('.flash-front')).trim();
   await page.keyboard.press('1');
   await run(100);
-  check('Nicht gewusst: Hinweis und gesperrtes Weiter', (await phase()) === 'nachlesen' && (await page.textContent('#flash-result')).includes('noch einmal') && (await page.isDisabled('#flash-next')));
+  check('Nicht gewusst: Hinweis und Nachlesen', (await phase()) === 'nachlesen' && (await page.textContent('#flash-result')).includes('noch einmal') && (await page.textContent('#flash-read')).includes('Nachlesen'));
   await page.keyboard.press(' ');
   await run(100);
-  check('Weiter erst nach dem Nachlesen', (await phase()) === 'nachlesen');
+  check('Nachlesen läuft volle 5 s', (await phase()) === 'nachlesen');
   await run(5200);
-  await page.keyboard.press(' ');
-  await run(100);
+  check('Nächster Begriff kommt von selbst', (await phase()) === 'denken');
 
   // Rest der Runde: alles gewusst; der nicht gewusste Begriff kommt wieder
   const seen = [];
   for (let i = 0; i < 10 && (await page.locator('#flash-card').count()); i++) {
     seen.push((await page.textContent('.flash-front')).trim());
     await run(5200);
-    await page.keyboard.press(' ');
-    await run(100);
     await page.keyboard.press('3');
-    await run(5200);
-    await page.keyboard.press(' ');
-    await run(100);
+    await run(5300);
   }
   check('Nicht gewusster Begriff kommt wieder', seen.includes(firstTerm) && seen.length === 4, JSON.stringify(seen));
   check('Runde geschafft', (await page.isVisible('#flash-done')) && (await page.textContent('#flash-done')).includes('3 auf Anhieb'), await page.textContent('#flash-done').catch(() => ''));
@@ -85,8 +79,6 @@ try {
   await run(200);
   check('Richtung gewechselt', (await page.textContent('#flash-card .face-label')) === 'Welcher Begriff ist gemeint?');
   await run(5200);
-  await page.keyboard.press(' ');
-  await run(100);
   check('Rückwärts: Begriff als Antwort', (await page.textContent('#flash-answer .face-label')) === 'Begriff');
 
   await page.reload();

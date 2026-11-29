@@ -3034,7 +3034,6 @@ details.gap-suggestions > summary { cursor: pointer; margin-bottom: 8px; }
   box-shadow: var(--shadow-lg);
 }
 
-.flash-card[data-phase="denken"] { cursor: pointer; }
 .flash-card .card-tags { margin-bottom: 6px; }
 .flash-card .face-label { margin: 0; }
 
@@ -3087,8 +3086,16 @@ details.gap-suggestions > summary { cursor: pointer; margin-bottom: 8px; }
 
 .flash-lock {
   position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   min-height: 52px;
   overflow: hidden;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  color: var(--accent-text);
+  font-weight: 600;
+  filter: saturate(0.6);
 }
 
 .flash-lock-fill {
@@ -3102,13 +3109,6 @@ details.gap-suggestions > summary { cursor: pointer; margin-bottom: 8px; }
 
 .flash-lock-label { position: relative; }
 
-.flash-lock:disabled {
-  opacity: 1;
-  cursor: wait;
-  filter: saturate(0.6);
-}
-
-.flash-lock.is-ready .flash-lock-fill { background: transparent; }
 
 .flash-result {
   margin: 0;

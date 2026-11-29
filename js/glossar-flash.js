@@ -4,10 +4,10 @@
  * Glossar-Flash im Reiter „Üben“: Begriffe aus den Glossaren der Merker
  * auswendig lernen, in kleinen Runden je Thema.
  *
- *  1. Begriff sehen, 5 Sekunden nachdenken (Aufdecken erst danach möglich)
- *  2. Bedeutung und „Wofür“ aufdecken
+ *  1. Begriff sehen, 5 Sekunden nachdenken
+ *  2. Bedeutung und „Wofür“ erscheinen von selbst
  *  3. Selbst bewerten: nicht, halb, gewusst
- *  4. 5 Sekunden nachlesen, dann weiter
+ *  4. 5 Sekunden nachlesen, dann kommt der nächste Begriff von selbst
  *
  * „Nicht“ kommt in derselben Runde nach wenigen Begriffen wieder, „halb“ etwas
  * später. Die Runde endet, wenn jeder Begriff einmal gewusst war. Ein Begriff
@@ -242,18 +242,15 @@ function stopTimer() {
   fl.timer = null;
 }
 
-/** Sperrt einen Knopf für eine Wartezeit und füllt ihn dabei sichtbar. */
-function runLock(btn, seconds, waitingLabel, readyLabel) {
+/**
+ * Laufende Zeitleiste (Nachdenken, Nachlesen): füllt sich sichtbar und löst
+ * danach selbst den nächsten Schritt aus. Zählt nach der Uhrzeit, daher stimmt
+ * die Zeit auch nach einem Wechsel des Reiters.
+ */
+function runCountdown(bar, seconds, waitingLabel, action) {
   const cur = fl.current;
-  const fill = btn.querySelector('.flash-lock-fill');
-  const label = btn.querySelector('.flash-lock-label');
-  if (cur.ready) {
-    btn.disabled = false;
-    fill.style.width = '100%';
-    label.textContent = readyLabel;
-    return;
-  }
-  btn.disabled = true;
+  const fill = bar.querySelector('.flash-lock-fill');
+  const label = bar.querySelector('.flash-lock-label');
   fl.timer = startThinkTimer({
     startedAt: cur.startedAt,
     seconds,
@@ -263,21 +260,19 @@ function runLock(btn, seconds, waitingLabel, readyLabel) {
     },
     onDone: () => {
       fl.timer = null;
+      if (fl.current !== cur) return;
       cur.ready = true;
-      btn.disabled = false;
-      fill.style.width = '100%';
-      label.textContent = readyLabel;
-      btn.classList.add('is-ready');
+      action();
     },
   });
 }
 
-function lockButton(id, className) {
-  const btn = el('button', `btn flash-lock ${className}`);
-  btn.type = 'button';
-  btn.id = id;
-  btn.append(el('span', 'flash-lock-fill'), el('span', 'flash-lock-label'));
-  return btn;
+function countdownBar(id) {
+  const bar = el('div', 'flash-lock');
+  bar.id = id;
+  bar.setAttribute('role', 'timer');
+  bar.append(el('span', 'flash-lock-fill'), el('span', 'flash-lock-label'));
+  return bar;
 }
 
 /* ------------------------------------------------------------------ */
@@ -308,7 +303,7 @@ function renderPick(root) {
   const head = el('div', 'flash-intro');
   head.append(
     el('h2', 'flash-title', '⚡ Glossar-Flash'),
-    el('p', 'flash-lead', `Begriffe auswendig lernen: Begriff sehen, ${FLASH_THINK_SECONDS} Sekunden nachdenken, aufdecken, bewerten, ${FLASH_READ_SECONDS} Sekunden nachlesen. Sicher ist ein Begriff nach ${TERM_SAFE_DAYS} Tagen.`),
+    el('p', 'flash-lead', `Begriffe auswendig lernen: Begriff sehen, ${FLASH_THINK_SECONDS} Sekunden nachdenken, die Antwort erscheint von selbst. Bewerten, ${FLASH_READ_SECONDS} Sekunden nachlesen, dann kommt der nächste Begriff. Sicher ist ein Begriff nach ${TERM_SAFE_DAYS} Tagen.`),
   );
 
   if (!themes.length) {
@@ -422,12 +417,10 @@ function renderRun(root) {
 
   const actions = el('div', 'flash-actions');
   if (phase === 'denken') {
-    const btn = lockButton('flash-reveal', 'btn-primary');
-    btn.addEventListener('click', reveal);
-    actions.append(btn);
-    card.addEventListener('click', reveal);
-    root.replaceChildren(top, meter, card, actions, keyHint('Leertaste: aufdecken'));
-    runLock(btn, FLASH_THINK_SECONDS, 'Nachdenken …', 'Aufdecken');
+    const bar = countdownBar('flash-think');
+    actions.append(bar);
+    root.replaceChildren(top, meter, card, actions, keyHint(`Die Antwort erscheint nach ${FLASH_THINK_SECONDS} Sekunden von selbst.`));
+    runCountdown(bar, FLASH_THINK_SECONDS, 'Nachdenken …', reveal);
     return;
   }
   if (phase === 'bewerten') {
@@ -454,11 +447,10 @@ function renderRun(root) {
       : cur.rating === 'halb'
         ? '≈ Halb. Kommt in dieser Runde noch einmal.'
         : '✗ Nicht gewusst. Kommt gleich noch einmal.';
-  const btn = lockButton('flash-next', 'btn-primary');
-  btn.addEventListener('click', next);
-  actions.append(result, btn);
-  root.replaceChildren(top, meter, card, actions, keyHint('Leertaste: weiter'));
-  runLock(btn, FLASH_READ_SECONDS, 'Nachlesen …', 'Weiter ›');
+  const bar = countdownBar('flash-read');
+  actions.append(result, bar);
+  root.replaceChildren(top, meter, card, actions, keyHint(`Der nächste Begriff kommt nach ${FLASH_READ_SECONDS} Sekunden von selbst.`));
+  runCountdown(bar, FLASH_READ_SECONDS, 'Nachlesen …', next);
 }
 
 function keyHint(text) {
@@ -541,17 +533,11 @@ export function refreshFlash() {
   render();
 }
 
-/** Tastatur: Leertaste/Enter aufdecken bzw. weiter, 1–3 bewerten. */
+/** Tastatur: 1–3 bewerten (Aufdecken und Weiter laufen von selbst). */
 export function handleFlashKey(event) {
   const cur = fl.current;
   if (fl.view !== 'run' || !cur) return false;
   const key = event.key;
-  const onControl = event.target instanceof HTMLElement && event.target.closest('button, a, select') !== null;
-  if ((key === ' ' || key === 'Enter') && !onControl) {
-    if (cur.phase === 'denken') reveal();
-    else if (cur.phase === 'nachlesen') next();
-    return true;
-  }
   if (cur.phase === 'bewerten' && ['1', '2', '3'].includes(key)) {
     rate({ 1: 'nein', 2: 'halb', 3: 'ja' }[key]);
     return true;

@@ -53,9 +53,14 @@ try {
   check('Kein Aufdecken-Knopf', (await page.locator('#flash-view button:has-text("Aufdecken")').count()) === 0);
   check('Begriff vorne, Antwort verdeckt', (await page.textContent('#flash-card .face-label')) === 'Begriff' && (await page.locator('#flash-answer').count()) === 0);
   await page.click('#flash-card', { force: true });
-  await page.keyboard.press(' ');
   await run(100);
-  check('Antippen und Leertaste decken nicht auf', (await phase()) === 'denken');
+  check('Antippen deckt nicht auf', (await phase()) === 'denken');
+  check('Knöpfe Beenden und Pause sichtbar', (await page.textContent('#flash-quit')).includes('Beenden') && (await page.textContent('#flash-pause')).includes('Pause'));
+  await page.click('#flash-pause');
+  await run(100);
+  check('Pause beendet nicht: Vollbild und Karte bleiben', (await immersive()) && (await page.locator('#flash-card').count()) === 1 && (await page.textContent('#flash-pause')).includes('Weiter'));
+  await page.click('#flash-pause');
+  await run(100);
   await run(4400);
   check('Nach 4,7 s noch verdeckt', (await phase()) === 'denken' && (await page.locator('#flash-answer').count()) === 0);
   await run(600);
@@ -65,11 +70,9 @@ try {
   await page.keyboard.press('1');
   await run(100);
   check('Nicht gewusst: Hinweis und Nachlesen', (await phase()) === 'nachlesen' && (await page.textContent('#flash-result')).includes('noch einmal') && (await page.textContent('#flash-read')).includes('Nachlesen'));
-  await page.keyboard.press(' ');
-  await run(100);
-  await run(4400);
-  check('Nachlesen läuft volle 5 s (nach 4,5 s noch da)', (await phase()) === 'nachlesen');
-  await run(700);
+  await run(4500);
+  check('Nachlesen läuft volle 5 s (nach 4,6 s noch da)', (await phase()) === 'nachlesen');
+  await run(600);
   check('Nächster Begriff kommt von selbst', (await phase()) === 'denken');
 
   // Rest der Runde: alles gewusst; der nicht gewusste Begriff kommt wieder

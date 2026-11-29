@@ -138,8 +138,36 @@ try {
   await page.evaluate(() => document.querySelector('#practice-mode .seg[data-mode="flash"]').click());
   await run(2200);
   check('Denkzeit läuft nach dem Zurückwechseln weiter (nicht neu)', (await phase()) === 'bewerten');
+
+  // Pause in der Runde: hält an, ohne zu beenden; die gelaufene Zeit bleibt
+  const pauseText = () => page.textContent('#flash-pause');
+  await page.click('#flash-pause');
+  await run(100);
+  await page.keyboard.press('3');
+  await run(100);
+  check('Pause beim Bewerten: Bewerten gesperrt, Runde läuft weiter', (await phase()) === 'bewerten' && (await page.locator('.flash-rate').count()) === 0 && (await pauseText()).includes('Weiter') && (await page.locator('#flash-card').count()) === 1);
+  await page.click('#flash-pause');
+  await run(100);
+  check('Weiter: Bewerten wieder möglich', (await page.locator('.flash-rate').count()) === 1 && (await pauseText()).includes('Pause'));
+  await page.keyboard.press('3');
+  await run(2000);
+  await page.click('#flash-pause');
+  await run(10000);
+  check('Pause beim Nachlesen hält an', (await phase()) === 'nachlesen' && (await page.textContent('#flash-read')).includes('Pause'));
+  await page.keyboard.press(' ');
+  await run(3200);
+  check('Leertaste setzt fort, Restzeit bleibt (2 s + 3,2 s)', (await phase()) === 'denken');
+  await run(1000);
+  await page.keyboard.press('p');
+  await run(9000);
+  check('Pause in der Denkzeit hält an', (await phase()) === 'denken' && (await page.textContent('#flash-think')).includes('Pause'));
+  await page.click('#flash-think');
+  await run(4200);
+  check('Antippen der Leiste setzt fort (1 s + 4,2 s)', (await phase()) === 'bewerten');
+  check('Pause beendet nicht: Runde läuft weiter', (await page.locator('#flash-card').count()) === 1 && (await page.locator('.flash-rate').count()) === 1);
   await page.click('#flash-quit');
   await run(200);
+  check('Beenden führt zur Themenliste', (await page.locator(BIG).count()) === 1 && !(await page.evaluate(() => document.body.classList.contains('flash-immersive'))));
 
   /* ---------- Tag 2: Begriffe pro Runde, „Nicht“ zieht einen Tag ab ---------- */
   await setDay(1);
@@ -219,18 +247,24 @@ try {
   };
   await page.click('#flash-auto-start');
   await run(3000);
-  await page.click('#flash-card');
+  await page.click('#flash-pause');
   await run(10000);
-  check('Pause hält an', (await phase()) === 'denken' && (await page.textContent('#flash-auto-bar')).includes('Pause'));
-  await page.keyboard.press(' ');
+  check('Durchlauf: Pause-Knopf hält an', (await phase()) === 'denken' && (await page.textContent('#flash-auto-bar')).includes('Pause') && (await page.textContent('#flash-pause')).includes('Weiter'));
+  await page.click('#flash-pause');
   await run(2200);
-  check('Pause behält die Restzeit (3 s + 2,2 s)', (await phase()) === 'nachlesen');
+  check('Durchlauf: Weiter behält die Restzeit (3 s + 2,2 s)', (await phase()) === 'nachlesen');
+  await page.click('#flash-card');
+  await run(8000);
+  check('Durchlauf: Antippen hält ebenfalls an', (await phase()) === 'nachlesen' && (await page.textContent('#flash-pause')).includes('Weiter'));
+  await page.keyboard.press(' ');
+  await run(200);
   await visibility('hidden');
   await visibility('visible');
   const wl = await page.evaluate(() => window.__wl);
   check('Wake Lock nach dem Zurückkehren neu angefordert', wl.req === 2, JSON.stringify(wl));
-  await page.keyboard.press('Escape');
+  await page.click('#flash-auto-quit');
   await run(200);
+  check('Durchlauf: Beenden-Knopf führt zur Themenliste', (await page.locator(BIG).count()) === 1);
   await visibility('hidden');
   await visibility('visible');
   const wl2 = await page.evaluate(() => window.__wl);

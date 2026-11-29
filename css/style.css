@@ -3190,3 +3190,5 @@ body.flash-immersive .flash-done { margin-top: auto; margin-bottom: auto; }
 .flash-lock.is-paused { filter: saturate(0.25); cursor: pointer; }
 #flash-auto-bar { cursor: pointer; }
 .flash-size .select { flex: 0 0 auto; width: auto; min-width: 88px; }
+.flash-top-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.flash-pause-btn { min-width: 96px; }

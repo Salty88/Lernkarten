@@ -226,7 +226,7 @@ function reveal() {
 
 function rate(rating) {
   const cur = fl.current;
-  if (!cur || cur.phase !== 'bewerten') return;
+  if (!cur || cur.phase !== 'bewerten' || cur.paused) return;
   cur.rating = rating;
   cur.entry = recordTerm(cur.item.key, rating);
   if (rating !== 'ja') {
@@ -447,20 +447,23 @@ function renderRun(root) {
   if (!(phase === 'nachlesen' && cur.rating === 'ja')) pendingKeys.add(item.key);
   const doneCount = total - pendingKeys.size;
 
-  const top = el('div', 'flash-top');
-  const back = button('btn btn-small btn-secondary', '‹ Themen', () => quitRound());
-  back.id = 'flash-quit';
-  top.append(back, el('span', 'flash-count', `${doneCount} / ${total} gewusst`));
+  const top = controlBar('flash-quit', Boolean(cur.paused), toggleRunPause, `${doneCount} / ${total} gewusst`);
   const meter = progressBar(total ? doneCount / total : 0);
   meter.classList.add('flash-round-meter');
 
   const card = buildCard(item, phase);
 
   const actions = el('div', 'flash-actions');
+  if (cur.paused) {
+    const share = phase === 'bewerten' ? 0 : cur.elapsed / (phaseSeconds(phase) * 1000);
+    actions.append(pausedBar(phase === 'denken' ? 'flash-think' : phase === 'nachlesen' ? 'flash-read' : 'flash-rate-paused', share, toggleRunPause));
+    root.replaceChildren(top, meter, card, actions, keyHint('Pausiert. „▶ Weiter“, Antippen oder Leertaste setzt fort.'));
+    return;
+  }
   if (phase === 'denken') {
     const bar = countdownBar('flash-think');
     actions.append(bar);
-    root.replaceChildren(top, meter, card, actions, keyHint(`Die Antwort erscheint nach ${FLASH_THINK_SECONDS} Sekunden von selbst.`));
+    root.replaceChildren(top, meter, card, actions, keyHint(`Die Antwort erscheint nach ${FLASH_THINK_SECONDS} Sekunden von selbst. Leertaste: Pause`));
     runCountdown(bar, FLASH_THINK_SECONDS, 'Nachdenken …', reveal);
     return;
   }
@@ -473,7 +476,7 @@ function renderRun(root) {
     };
     rateRow.append(make('nein', 'btn-again', '✗ Nicht'), make('halb', 'btn-secondary flash-half', '≈ Halb'), make('ja', 'btn-known', '✓ Gewusst'));
     actions.append(rateRow);
-    root.replaceChildren(top, meter, card, actions, keyHint('1: Nicht · 2: Halb · 3: Gewusst'));
+    root.replaceChildren(top, meter, card, actions, keyHint('1: Nicht · 2: Halb · 3: Gewusst · Leertaste: Pause'));
     return;
   }
   // nachlesen
@@ -490,12 +493,53 @@ function renderRun(root) {
         : '✗ Nicht gewusst. Kommt gleich noch einmal.';
   const bar = countdownBar('flash-read');
   actions.append(result, bar);
-  root.replaceChildren(top, meter, card, actions, keyHint(`Der nächste Begriff kommt nach ${FLASH_READ_SECONDS} Sekunden von selbst.`));
+  root.replaceChildren(top, meter, card, actions, keyHint(`Der nächste Begriff kommt nach ${FLASH_READ_SECONDS} Sekunden von selbst. Leertaste: Pause`));
   runCountdown(bar, FLASH_READ_SECONDS, 'Nachlesen …', next);
 }
 
 function keyHint(text) {
   return el('p', 'keyboard-hint flash-keys', text);
+}
+
+/** Kopfzeile im Ablauf: Beenden, Pause/Weiter, Stand. */
+function controlBar(quitId, paused, onPause, countText) {
+  const top = el('div', 'flash-top');
+  const quit = button('btn btn-small btn-secondary', '✕ Beenden', () => quitRound());
+  quit.id = quitId;
+  const pause = button(`btn btn-small ${paused ? 'btn-primary' : 'btn-secondary'} flash-pause-btn`, paused ? '▶ Weiter' : '⏸ Pause', onPause);
+  pause.id = 'flash-pause';
+  pause.setAttribute('aria-pressed', String(paused));
+  const left = el('div', 'flash-top-buttons');
+  left.append(quit, pause);
+  top.append(left, el('span', 'flash-count', countText));
+  return top;
+}
+
+/** Angehaltene Zeitleiste; Antippen setzt fort. */
+function pausedBar(id, share, onResume) {
+  const bar = countdownBar(id);
+  bar.classList.add('is-paused');
+  bar.querySelector('.flash-lock-fill').style.width = `${Math.round(share * 100)}%`;
+  bar.querySelector('.flash-lock-label').textContent = '⏸ Pause · antippen zum Fortsetzen';
+  bar.addEventListener('click', onResume);
+  return bar;
+}
+
+const phaseSeconds = (phase) => (phase === 'denken' ? FLASH_THINK_SECONDS : FLASH_READ_SECONDS);
+
+/** Runde anhalten oder fortsetzen; die schon gelaufene Zeit bleibt erhalten. */
+function toggleRunPause() {
+  const cur = fl.current;
+  if (!cur || fl.view !== 'run') return;
+  const timed = cur.phase === 'denken' || cur.phase === 'nachlesen';
+  if (cur.paused) {
+    cur.paused = false;
+    if (timed) cur.startedAt = Date.now() - cur.elapsed;
+  } else {
+    cur.paused = true;
+    if (timed) cur.elapsed = Math.min(Date.now() - cur.startedAt, phaseSeconds(cur.phase) * 1000);
+  }
+  render();
 }
 
 function renderDone(root) {
@@ -590,7 +634,7 @@ function toggleAutoPause() {
     a.startedAt = Date.now() - a.elapsed;
   } else {
     a.paused = true;
-    a.elapsed = Math.min(Date.now() - a.startedAt, (a.phase === 'denken' ? FLASH_THINK_SECONDS : FLASH_READ_SECONDS) * 1000);
+    a.elapsed = Math.min(Date.now() - a.startedAt, phaseSeconds(a.phase) * 1000);
   }
   render();
 }
@@ -598,10 +642,7 @@ function toggleAutoPause() {
 function renderAuto(root) {
   const a = fl.auto;
   const item = a.items[a.index];
-  const top = el('div', 'flash-top');
-  const quit = button('btn btn-small btn-secondary', '✕ Beenden', () => quitRound());
-  quit.id = 'flash-auto-quit';
-  top.append(quit, el('span', 'flash-count', `▶ ${a.label} · ${a.index + 1} / ${a.items.length}${a.round > 1 ? ` · Runde ${a.round}` : ''}`));
+  const top = controlBar('flash-auto-quit', a.paused, toggleAutoPause, `▶ ${a.label} · ${a.index + 1} / ${a.items.length}${a.round > 1 ? ` · Runde ${a.round}` : ''}`);
   const meter = progressBar((a.index + (a.phase === 'nachlesen' ? 0.5 : 0)) / a.items.length);
   meter.classList.add('flash-round-meter');
 
@@ -609,19 +650,18 @@ function renderAuto(root) {
   card.classList.add('flash-auto-card');
   card.addEventListener('click', toggleAutoPause);
   const actions = el('div', 'flash-actions');
+  const seconds = phaseSeconds(a.phase);
+  const hint = keyHint('„⏸ Pause“, Antippen oder Leertaste hält an · Läuft von selbst und zählt nicht für „sicher“.');
+  if (a.paused) {
+    actions.append(pausedBar('flash-auto-bar', a.elapsed / (seconds * 1000), toggleAutoPause));
+    root.replaceChildren(top, meter, card, actions, hint);
+    return;
+  }
   const bar = countdownBar('flash-auto-bar');
   bar.addEventListener('click', toggleAutoPause);
   actions.append(bar);
-  root.replaceChildren(top, meter, card, actions, keyHint('Antippen oder Leertaste: Pause · Läuft von selbst und zählt nicht für „sicher“.'));
-  const seconds = a.phase === 'denken' ? FLASH_THINK_SECONDS : FLASH_READ_SECONDS;
-  const waiting = a.phase === 'denken' ? 'Nachdenken …' : 'Nachlesen …';
-  if (a.paused) {
-    bar.classList.add('is-paused');
-    bar.querySelector('.flash-lock-fill').style.width = `${Math.round((a.elapsed / (seconds * 1000)) * 100)}%`;
-    bar.querySelector('.flash-lock-label').textContent = '⏸ Pause · antippen zum Fortsetzen';
-    return;
-  }
-  runCountdown(bar, seconds, waiting, autoAdvance, a.startedAt);
+  root.replaceChildren(top, meter, card, actions, hint);
+  runCountdown(bar, seconds, a.phase === 'denken' ? 'Nachdenken …' : 'Nachlesen …', autoAdvance, a.startedAt);
 }
 
 /* ------------------------------------------------------------------ */
@@ -726,7 +766,7 @@ export function refreshFlash() {
   render();
 }
 
-/** Tastatur: 1–3 bewerten (Aufdecken und Weiter laufen von selbst). */
+/** Tastatur: 1–3 bewerten, Leertaste oder P pausiert (Aufdecken und Weiter laufen von selbst). */
 export function handleFlashKey(event) {
   const key = event.key;
   if (key === 'Escape' && fl.immersive) {
@@ -734,7 +774,7 @@ export function handleFlashKey(event) {
     return true;
   }
   if (fl.view === 'auto') {
-    if (key === ' ' || key === 'Enter') {
+    if (key === ' ' || key === 'Enter' || key === 'p' || key === 'P') {
       toggleAutoPause();
       return true;
     }
@@ -742,6 +782,12 @@ export function handleFlashKey(event) {
   }
   const cur = fl.current;
   if (fl.view !== 'run' || !cur) return false;
+  const onControl = event.target instanceof HTMLElement && event.target.closest('button, a, select') !== null;
+  if ((key === ' ' || key === 'p' || key === 'P') && !onControl) {
+    toggleRunPause();
+    return true;
+  }
+  if (cur.paused) return false;
   if (cur.phase === 'bewerten' && ['1', '2', '3'].includes(key)) {
     rate({ 1: 'nein', 2: 'halb', 3: 'ja' }[key]);
     return true;

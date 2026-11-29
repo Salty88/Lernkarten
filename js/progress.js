@@ -24,7 +24,7 @@ const SAVE_DELAY_MS = 3000;
 export const MAX_BOX = 5;
 /** Pause in Tagen je Stufe (Index = Stufe). */
 export const BOX_DAYS = [0, 1, 2, 4, 8, 16];
-/** Glossar-Flash: an so vielen verschiedenen Tagen gewusst gilt ein Begriff als sicher. */
+/** Glossar-Flash: an so vielen verschiedenen Tagen mit „Sitzt“ bewertet gilt ein Begriff als sicher. */
 export const TERM_SAFE_DAYS = 3;
 const TERM_KEEP_DAYS = 6;
 
@@ -37,7 +37,7 @@ const ps = {
   loaded: false,
   pending: new Set(),
   pendingDays: false,
-  terms: new Map(), // Begriffs-Schlüssel → { t: Tage „gewusst“ (JJJJ-MM-TT), z: zuletzt (ISO), r: gewusst, h: halb, w: nicht }
+  terms: new Map(), // Begriffs-Schlüssel → { t: Tage mit „Sitzt“ (JJJJ-MM-TT), z: zuletzt (ISO), r: sitzt, h: halb, w: nicht }
   pendingTerms: new Set(),
   timer: null,
   queue: Promise.resolve(),
@@ -555,13 +555,13 @@ export function getTerm(key) {
   return ps.terms.get(key) || null;
 }
 
-/** Sicher: an TERM_SAFE_DAYS verschiedenen Tagen gewusst. */
+/** Sicher: an TERM_SAFE_DAYS verschiedenen Tagen mit „Sitzt“ bewertet. */
 export function isTermSafe(key) {
   const entry = ps.terms.get(key);
   return Boolean(entry && entry.t.length >= TERM_SAFE_DAYS);
 }
 
-/** Heute schon einmal gewusst? */
+/** Heute schon einmal mit „Sitzt“ bewertet? */
 export function termKnownToday(key) {
   const entry = ps.terms.get(key);
   return Boolean(entry && entry.t.includes(today()));

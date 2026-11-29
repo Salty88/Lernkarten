@@ -6,12 +6,12 @@
  *
  *  1. Begriff sehen, 5 Sekunden nachdenken
  *  2. Bedeutung und „Wofür“ erscheinen von selbst
- *  3. Selbst bewerten: nicht, halb, gewusst
+ *  3. Selbst bewerten: nicht, halb, sitzt
  *  4. 5 Sekunden nachlesen, dann kommt der nächste Begriff von selbst
  *
  * „Nicht“ kommt in derselben Runde nach wenigen Begriffen wieder, „halb“ etwas
- * später. Die Runde endet, wenn jeder Begriff einmal gewusst war. Ein Begriff
- * ist sicher, wenn er an drei verschiedenen Tagen gewusst war. Abgefragt wird
+ * später. Die Runde endet, wenn jeder Begriff einmal mit „Sitzt“ bewertet ist. Ein Begriff
+ * ist sicher, wenn er an drei verschiedenen Tagen mit „Sitzt“ bewertet wurde. Abgefragt wird
  * immer vorwärts: Begriff sehen, Bedeutung nennen.
  * Begriffe pro Runde wählbar (10, 20, 30, 50). „🎲 Würfelmix“: zufällige offene
  * Begriffe aus allen Themen des gewählten Fachs.
@@ -48,7 +48,7 @@ const fl = {
   repeat: false, // Wiederholungsrunde trotz „heute erledigt“
   queue: [],
   roundKeys: [],
-  missed: new Set(), // nicht auf Anhieb gewusst
+  missed: new Set(), // nicht beim ersten Versuch richtig
   current: null, // { item, phase, rating }
   timer: null,
   view: 'pick', // pick | run | done | auto
@@ -447,7 +447,7 @@ function renderRun(root) {
   if (!(phase === 'nachlesen' && cur.rating === 'ja')) pendingKeys.add(item.key);
   const doneCount = total - pendingKeys.size;
 
-  const top = controlBar('flash-quit', Boolean(cur.paused), toggleRunPause, `${doneCount} / ${total} gewusst`);
+  const top = controlBar('flash-quit', Boolean(cur.paused), toggleRunPause, `${doneCount} / ${total} erledigt`);
   const meter = progressBar(total ? doneCount / total : 0);
   meter.classList.add('flash-round-meter');
 
@@ -474,9 +474,9 @@ function renderRun(root) {
       b.dataset.rating = rating;
       return b;
     };
-    rateRow.append(make('nein', 'btn-again', '✗ Nicht'), make('halb', 'btn-secondary flash-half', '≈ Halb'), make('ja', 'btn-known', '✓ Gewusst'));
+    rateRow.append(make('nein', 'btn-again', '✗ Nicht'), make('halb', 'btn-secondary flash-half', '≈ Halb'), make('ja', 'btn-known', '✓ Sitzt'));
     actions.append(rateRow);
-    root.replaceChildren(top, meter, card, actions, keyHint('1: Nicht · 2: Halb · 3: Gewusst · Leertaste: Pause'));
+    root.replaceChildren(top, meter, card, actions, keyHint('1: Nicht · 2: Halb · 3: Sitzt · Leertaste: Pause'));
     return;
   }
   // nachlesen
@@ -486,11 +486,11 @@ function renderRun(root) {
   result.textContent =
     cur.rating === 'ja'
       ? newDays >= TERM_SAFE_DAYS
-        ? '✓ Gewusst. Der Begriff ist jetzt sicher.'
-        : `✓ Gewusst. Tag ${newDays} von ${TERM_SAFE_DAYS}.`
+        ? '✓ Sitzt. Der Begriff ist jetzt sicher.'
+        : `✓ Sitzt. Tag ${newDays} von ${TERM_SAFE_DAYS}.`
       : cur.rating === 'halb'
         ? '≈ Halb. Kommt in dieser Runde noch einmal.'
-        : '✗ Nicht gewusst. Kommt gleich noch einmal.';
+        : '✗ Noch nicht. Kommt gleich noch einmal.';
   const bar = countdownBar('flash-read');
   actions.append(result, bar);
   root.replaceChildren(top, meter, card, actions, keyHint(`Der nächste Begriff kommt nach ${FLASH_READ_SECONDS} Sekunden von selbst. Leertaste: Pause`));
@@ -555,7 +555,7 @@ function renderDone(root) {
     box.append(
       el('span', 'empty-icon', '🎉'),
       el('p', 'empty-title', 'Runde geschafft!'),
-      el('p', 'empty-text', `${plural(answered, 'Begriff', 'Begriffe')}, davon ${first} auf Anhieb gewusst. „${theme.block.titel}“: ${stats.safe} von ${stats.total} sicher.`),
+      el('p', 'empty-text', `${plural(answered, 'Begriff', 'Begriffe')}, davon ${first} beim ersten Versuch richtig. „${theme.block.titel}“: ${stats.safe} von ${stats.total} sicher.`),
     );
   } else {
     box.append(

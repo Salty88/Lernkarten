@@ -83,7 +83,7 @@ try {
   /* ---------- Tag 1: Abstände, Rundengröße, begonnene zuerst ---------- */
   await page.click(BIG);
   await run(200);
-  check('Runde auf 10 begrenzt (12 Begriffe im Thema)', (await count()).trim() === '0 / 10 gewusst', await count());
+  check('Runde auf 10 begrenzt (12 Begriffe im Thema)', (await count()).trim() === '0 / 10 erledigt', await count());
   const day1 = await playRound(
     (i) => (i === 0 ? '1' : i === 1 ? '2' : '3'),
     async (i) => {
@@ -97,7 +97,7 @@ try {
   check('Begonnene Begriffe zuerst in die Runde (Begriff 12 trotz Platz 12)', day1.seq.includes('Begriff 12'));
   check('Immer vorwärts (Tag 1)', day1.labels.size === 1 && day1.labels.has('Begriff'));
   const done1 = await page.textContent('#flash-done');
-  check('Abschluss zählt richtig', done1.includes('10 Begriffe') && done1.includes('8 auf Anhieb'), done1);
+  check('Abschluss zählt richtig', done1.includes('10 Begriffe') && done1.includes('8 beim ersten Versuch'), done1);
   check('Nächste Runde mit Rest', (await page.textContent('#flash-more')).includes('2 offen'));
 
   await waitSave();
@@ -114,7 +114,7 @@ try {
 
   await page.click('#flash-more');
   await run(200);
-  check('Zweite Runde mit dem Rest', (await count()).trim() === '0 / 2 gewusst', await count());
+  check('Zweite Runde mit dem Rest', (await count()).trim() === '0 / 2 erledigt', await count());
   await playRound();
   await waitSave();
   check('Anderes Gerät: dessen neuerer Stand gewinnt', saved()['mpa|fremder begriff'].r === 9, JSON.stringify(saved()['mpa|fremder begriff']));
@@ -128,7 +128,7 @@ try {
   check('Erledigt: Hinweis statt Runde', (await page.textContent('#flash-done')).includes('Für heute erledigt'));
   await page.click('#flash-done .btn:has-text("Trotzdem wiederholen")');
   await run(200);
-  check('Trotzdem wiederholen startet eine Runde', (await count()).trim() === '0 / 10 gewusst', await count());
+  check('Trotzdem wiederholen startet eine Runde', (await count()).trim() === '0 / 10 erledigt', await count());
 
   // Reiterwechsel während der Denkzeit: Zeit läuft weiter, Vollbild endet
   await run(3000);
@@ -174,7 +174,7 @@ try {
   await page.selectOption('#flash-size', '20');
   await page.click(BIG);
   await run(200);
-  check('Begriffe pro Runde: 20 wählbar', (await count()).trim() === '0 / 12 gewusst', await count());
+  check('Begriffe pro Runde: 20 wählbar', (await count()).trim() === '0 / 12 erledigt', await count());
   let dropped = null;
   const day2 = await playRound(
     (i) => (i === 0 ? '1' : '3'),
@@ -206,7 +206,7 @@ try {
   await setDay(3);
   await page.click(BIG);
   await run(200);
-  check('Sichere Begriffe kommen nicht mehr', (await count()).trim() === '0 / 1 gewusst', await count());
+  check('Sichere Begriffe kommen nicht mehr', (await count()).trim() === '0 / 1 erledigt', await count());
   const day4 = await playRound();
   check('Letzter Begriff jetzt sicher', day4.seq[0] === dropped.name && day4.results[0].includes('jetzt sicher'), JSON.stringify(day4));
   await page.click('#flash-done .btn:has-text("Anderes Thema")');
@@ -221,7 +221,7 @@ try {
   /* ---------- Würfelmix: offene Begriffe aus allen Themen ---------- */
   await page.click('#flash-dice');
   await run(200);
-  check('Würfelmix: nur offene Begriffe des Fachs', (await count()).trim() === '0 / 2 gewusst', await count());
+  check('Würfelmix: nur offene Begriffe des Fachs', (await count()).trim() === '0 / 2 erledigt', await count());
   const mix = await playRound();
   check('Würfelmix: Begriffe aus dem anderen Thema', mix.seq.every((n) => n.startsWith('B-')), JSON.stringify(mix.seq));
   check('Würfelmix: Abschluss', (await page.textContent('#flash-done')).includes('Würfelmix'));

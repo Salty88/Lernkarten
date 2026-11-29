@@ -1,4 +1,4 @@
-// Glossar-Flash: Themenwahl, Denkzeit, Bewerten, Nachlesen, Wiederholen, Speichern, Richtungswechsel,
+// Glossar-Flash: Themenwahl, Denkzeit, Bewerten, Nachlesen, Wiederholen, Speichern, immer vorwärts,
 // Vollbild, wacher Bildschirm, Durchlauf, Browser ohne Vollbild (iPhone), Home-Bildschirm-Manifest
 import { startApp, check, finish } from './harness.mjs';
 
@@ -53,9 +53,14 @@ try {
   check('Kein Aufdecken-Knopf', (await page.locator('#flash-view button:has-text("Aufdecken")').count()) === 0);
   check('Begriff vorne, Antwort verdeckt', (await page.textContent('#flash-card .face-label')) === 'Begriff' && (await page.locator('#flash-answer').count()) === 0);
   await page.click('#flash-card', { force: true });
-  await page.keyboard.press(' ');
   await run(100);
-  check('Antippen und Leertaste decken nicht auf', (await phase()) === 'denken');
+  check('Antippen deckt nicht auf', (await phase()) === 'denken');
+  check('Knöpfe Beenden und Pause sichtbar', (await page.textContent('#flash-quit')).includes('Beenden') && (await page.textContent('#flash-pause')).includes('Pause'));
+  await page.click('#flash-pause');
+  await run(100);
+  check('Pause beendet nicht: Vollbild und Karte bleiben', (await immersive()) && (await page.locator('#flash-card').count()) === 1 && (await page.textContent('#flash-pause')).includes('Weiter'));
+  await page.click('#flash-pause');
+  await run(100);
   await run(4400);
   check('Nach 4,7 s noch verdeckt', (await phase()) === 'denken' && (await page.locator('#flash-answer').count()) === 0);
   await run(600);
@@ -65,11 +70,9 @@ try {
   await page.keyboard.press('1');
   await run(100);
   check('Nicht gewusst: Hinweis und Nachlesen', (await phase()) === 'nachlesen' && (await page.textContent('#flash-result')).includes('noch einmal') && (await page.textContent('#flash-read')).includes('Nachlesen'));
-  await page.keyboard.press(' ');
-  await run(100);
-  await run(4400);
-  check('Nachlesen läuft volle 5 s (nach 4,5 s noch da)', (await phase()) === 'nachlesen');
-  await run(700);
+  await run(4500);
+  check('Nachlesen läuft volle 5 s (nach 4,6 s noch da)', (await phase()) === 'nachlesen');
+  await run(600);
   check('Nächster Begriff kommt von selbst', (await phase()) === 'denken');
 
   // Rest der Runde: alles gewusst; der nicht gewusste Begriff kommt wieder
@@ -125,7 +128,7 @@ try {
   await page.waitForTimeout(500);
   check('Durchlauf speichert keinen Lernstand', repo.text(file) === savedBefore);
 
-  // Nächster Tag: Richtung wechselt (Bedeutung sehen, Begriff nennen)
+  // Nächster Tag: Abfrage bleibt vorwärts (Begriff sehen, Bedeutung nennen)
   await page.clock.setSystemTime((await page.evaluate(() => Date.now())) + 86400000);
   await page.click('#practice-mode .seg[data-mode="heute"]');
   await run(200);
@@ -134,9 +137,9 @@ try {
   check('Neuer Tag: wieder offen', (await page.locator('.flash-theme').first().textContent()).includes('4 offen'));
   await page.locator('.flash-theme').first().click();
   await run(200);
-  check('Richtung gewechselt', (await page.textContent('#flash-card .face-label')) === 'Welcher Begriff ist gemeint?');
+  check('Tag 2: Abfrage bleibt vorwärts', (await page.textContent('#flash-card .face-label')) === 'Begriff');
   await run(5200);
-  check('Rückwärts: Begriff als Antwort', (await page.textContent('#flash-answer .face-label')) === 'Begriff');
+  check('Tag 2: Bedeutung als Antwort', (await page.textContent('#flash-answer .face-label')) === 'Bedeutung');
 
   await page.reload();
   await page.waitForTimeout(500);

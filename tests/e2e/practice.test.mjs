@@ -29,7 +29,7 @@ try {
   });
   check('Kopf in einer Zeile', head <= 4 && (await page.locator('#practice-fach').count()) === 0, String(head));
   const mode = await page.evaluate(() => { const r = document.getElementById('practice-mode').getBoundingClientRect(); return { h: r.height, w: r.width }; });
-  check('Umschalter kompakt', mode.h <= 48 && mode.w <= 170, JSON.stringify(mode));
+  check('Umschalter kompakt (Heute, Frei, Flash)', mode.h <= 48 && mode.w <= 220, JSON.stringify(mode));
   check('Knopf zeigt Fach', (await page.textContent('#practice-fach-label')).trim() === 'Alle Fächer');
 
   await openSheet(page);

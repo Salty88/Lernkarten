@@ -10,6 +10,8 @@
  *    Falsch: zurück in Stufe 1, morgen wieder fällig.
  *  - Mehrere Geräte: pro Karte gilt der neueste Stand (Zeitstempel), nichts wird überschrieben.
  *  - Tagesstatistik pro Gerät, damit sich parallele Zähler nicht gegenseitig überschreiben.
+ *  - Glossar-Flash: Begriffs-Fortschritt in einer eigenen Datei lernstand/<name>-begriffe.json,
+ *    damit ältere App-Stände ihn beim Speichern des Karten-Lernstands nicht verlieren.
  */
 
 import { SyncError, hasValidSettings, settingsTarget, dataDir, getTextFile, putTextFile, fetchLogin } from './github-sync.js';
@@ -22,6 +24,9 @@ const SAVE_DELAY_MS = 3000;
 export const MAX_BOX = 5;
 /** Pause in Tagen je Stufe (Index = Stufe). */
 export const BOX_DAYS = [0, 1, 2, 4, 8, 16];
+/** Glossar-Flash: an so vielen verschiedenen Tagen gewusst gilt ein Begriff als sicher. */
+export const TERM_SAFE_DAYS = 3;
+const TERM_KEEP_DAYS = 6;
 
 const ps = {
   entries: new Map(), // Karten-ID → { b: Stufe, f: fällig (JJJJ-MM-TT), z: zuletzt (ISO), r: richtig, w: falsch }
@@ -32,6 +37,8 @@ const ps = {
   loaded: false,
   pending: new Set(),
   pendingDays: false,
+  terms: new Map(), // Begriffs-Schlüssel → { t: Tage „gewusst“ (JJJJ-MM-TT), z: zuletzt (ISO), r: gewusst, h: halb, w: nicht }
+  pendingTerms: new Set(),
   timer: null,
   queue: Promise.resolve(),
   getSettings: () => ({}),
@@ -178,6 +185,32 @@ function mergeDays(tage) {
   }
 }
 
+function normTerm(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const days = (Array.isArray(raw.t) ? raw.t : []).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+  return {
+    t: [...new Set(days)].sort().slice(-TERM_KEEP_DAYS),
+    z: raw.z ? String(raw.z) : '',
+    r: Number(raw.r) || 0,
+    h: Number(raw.h) || 0,
+    w: Number(raw.w) || 0,
+  };
+}
+
+/** Begriffe: pro Begriff gilt der neueste Stand (wie bei den Karten). */
+function mergeTerms(begriffe) {
+  for (const [key, raw] of Object.entries(begriffe || {})) {
+    const remote = normTerm(raw);
+    if (!remote) continue;
+    const local = ps.terms.get(key);
+    if (!local || remote.z > local.z) ps.terms.set(key, remote);
+  }
+}
+
+function serializeTerms() {
+  return { version: 1, begriffe: Object.fromEntries(ps.terms) };
+}
+
 function serialize() {
   // Ältere Tage als 60 Tage werden nicht mehr gebraucht
   const cutoff = addDays(today(), -60);
@@ -202,6 +235,8 @@ function persist() {
         remoteExists: ps.remoteExists,
         pending: [...ps.pending],
         pendingDays: ps.pendingDays,
+        begriffe: Object.fromEntries(ps.terms),
+        pendingTerms: [...ps.pendingTerms],
       }),
     );
   } catch {
@@ -218,6 +253,8 @@ export function restoreProgress() {
   ps.loaded = false;
   ps.pending = new Set();
   ps.pendingDays = false;
+  ps.terms = new Map();
+  ps.pendingTerms = new Set();
   const settings = ps.getSettings();
   ps.login = hasValidSettings(settings) ? settings.learner || cachedLogin(settings) : null;
   if (!hasValidSettings(settings) || !ps.login) return;
@@ -235,6 +272,8 @@ function mergeCache(settings) {
     ps.remoteExists = ps.remoteExists || Boolean(cache.remoteExists);
     for (const id of Array.isArray(cache.pending) ? cache.pending : []) ps.pending.add(id);
     ps.pendingDays = ps.pendingDays || Boolean(cache.pendingDays);
+    mergeTerms(cache.begriffe);
+    for (const key of Array.isArray(cache.pendingTerms) ? cache.pendingTerms : []) ps.pendingTerms.add(key);
   } catch {
     /* defekter Zwischenspeicher: neu laden */
   }
@@ -247,6 +286,20 @@ function mergeCache(settings) {
 /** Lernstand der lernenden Person, z. B. lernstand/salty88.json. */
 function filePath(settings) {
   return `${dataDir(settings)}lernstand/${slugName(ps.login)}.json`;
+}
+
+/** Begriffs-Fortschritt des Glossar-Flash, z. B. lernstand/salty88-begriffe.json. */
+function termPath(settings) {
+  return `${dataDir(settings)}lernstand/${slugName(ps.login)}-begriffe.json`;
+}
+
+function parseTerms(text) {
+  if (!text || !text.trim()) return {};
+  try {
+    return JSON.parse(text).begriffe || {};
+  } catch {
+    throw new SyncError('invalid', 'Die Datei mit dem Begriffs-Lernstand enthält kein gültiges JSON.');
+  }
 }
 
 /** Gemeinsame Datei der ersten Version (vor der Trennung nach Personen). */
@@ -293,6 +346,7 @@ export function loadProgress() {
       mergeDays(remote.tage);
       ps.sha = sha;
       ps.remoteExists = text !== null;
+      mergeTerms(parseTerms((await getTextFile(settings, termPath(settings))).text));
       // Erste Version hatte einen gemeinsamen Lernstand: der gehört dem Repository-Besitzer
       if (text === null && isOwner(settings)) {
         const legacy = await getTextFile(settings, legacyPath(settings));
@@ -309,7 +363,7 @@ export function loadProgress() {
       ps.revision += 1;
       persist();
       ps.onChange();
-      if (ps.pending.size || ps.pendingDays) scheduleSave();
+      if (hasPending()) scheduleSave();
       return true;
     } catch (err) {
       if (!(err instanceof SyncError) || err.code !== 'network') showToast(`Lernstand nicht geladen: ${err.message}`, 'error');
@@ -325,47 +379,80 @@ export function scheduleSave(delay = SAVE_DELAY_MS) {
 
 /** Speichert sofort (z. B. beim Verlassen der App). */
 export function flushProgress() {
-  if (ps.pending.size || ps.pendingDays) {
+  if (hasPending()) {
     clearTimeout(ps.timer);
     saveProgress();
   }
 }
 
+function hasPending() {
+  return Boolean(ps.pending.size || ps.pendingDays || ps.pendingTerms.size);
+}
+
 /**
- * Konfliktsicher speichern: aktuellen Stand holen, neuere fremde Einträge
- * übernehmen, dann schreiben. War ein anderes Gerät schneller, einmal wiederholen.
+ * Eine Datei konfliktsicher schreiben: aktuellen Stand holen, mit dem eigenen
+ * zusammenführen (merge liefert den neuen Inhalt), dann schreiben. War ein
+ * anderes Gerät schneller, einmal wiederholen.
  */
+async function putMerged(settings, path, merge, message) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const { text, sha } = await getTextFile(settings, path);
+      return await putTextFile(settings, path, `${JSON.stringify(merge(text))}\n`, sha, message);
+    } catch (err) {
+      if (err instanceof SyncError && err.code === 'conflict' && attempt === 0) continue;
+      throw err;
+    }
+  }
+}
+
+/** Speichert Karten-Lernstand und Begriffs-Lernstand, jeweils nur bei Änderungen. */
 function saveProgress() {
   return runExclusive(async () => {
     const settings = ps.getSettings();
-    if (!hasValidSettings(settings) || !ps.login || (!ps.pending.size && !ps.pendingDays)) return;
-    const saving = new Set(ps.pending);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const { text, sha } = await getTextFile(settings, filePath(settings));
-        const remote = parseRemote(text);
-        mergeEntries(remote.karten);
-        mergeDays(remote.tage);
-        const body = `${JSON.stringify(serialize())}\n`;
-        ps.sha = await putTextFile(settings, filePath(settings), body, sha, `Lernstand ${ps.login}: ${saving.size} ${saving.size === 1 ? 'Bewertung' : 'Bewertungen'}`);
+    if (!hasValidSettings(settings) || !ps.login || !hasPending()) return;
+    try {
+      if (ps.pending.size || ps.pendingDays) {
+        const saving = new Set(ps.pending);
+        ps.sha = await putMerged(
+          settings,
+          filePath(settings),
+          (text) => {
+            const remote = parseRemote(text);
+            mergeEntries(remote.karten);
+            mergeDays(remote.tage);
+            return serialize();
+          },
+          `Lernstand ${ps.login}: ${saving.size} ${saving.size === 1 ? 'Bewertung' : 'Bewertungen'}`,
+        );
         ps.remoteExists = true;
-        ps.loaded = true;
         for (const id of saving) ps.pending.delete(id);
         ps.pendingDays = false;
-        ps.failNotified = false;
-        persist();
-        ps.onChange();
-        return;
-      } catch (err) {
-        if (err instanceof SyncError && err.code === 'conflict' && attempt === 0) continue;
-        persist();
-        // Nur einmal melden; der Stand bleibt lokal und wird beim nächsten Mal mitgespeichert
-        if (!ps.failNotified) {
-          ps.failNotified = true;
-          const reason = err instanceof SyncError && err.code === 'network' ? 'keine Verbindung' : err.message;
-          showToast(`Lernstand noch nicht gespeichert (${reason}). Er bleibt auf dem Gerät und wird nachgeholt.`, 'error');
-        }
-        return;
+      }
+      if (ps.pendingTerms.size) {
+        const saving = new Set(ps.pendingTerms);
+        await putMerged(
+          settings,
+          termPath(settings),
+          (text) => {
+            mergeTerms(parseTerms(text));
+            return serializeTerms();
+          },
+          `Begriffe ${ps.login}: ${saving.size} ${saving.size === 1 ? 'Bewertung' : 'Bewertungen'}`,
+        );
+        for (const key of saving) ps.pendingTerms.delete(key);
+      }
+      ps.loaded = true;
+      ps.failNotified = false;
+      persist();
+      ps.onChange();
+    } catch (err) {
+      persist();
+      // Nur einmal melden; der Stand bleibt lokal und wird beim nächsten Mal mitgespeichert
+      if (!ps.failNotified) {
+        ps.failNotified = true;
+        const reason = err instanceof SyncError && err.code === 'network' ? 'keine Verbindung' : err.message;
+        showToast(`Lernstand noch nicht gespeichert (${reason}). Er bleibt auf dem Gerät und wird nachgeholt.`, 'error');
       }
     }
   });
@@ -458,6 +545,52 @@ export function nextDueDate(ids) {
     if (entry && entry.f > day && (!next || entry.f < next)) next = entry.f;
   }
   return next;
+}
+
+/* ------------------------------------------------------------------ */
+/* Glossar-Flash: Begriffe                                             */
+/* ------------------------------------------------------------------ */
+
+export function getTerm(key) {
+  return ps.terms.get(key) || null;
+}
+
+/** Sicher: an TERM_SAFE_DAYS verschiedenen Tagen gewusst. */
+export function isTermSafe(key) {
+  const entry = ps.terms.get(key);
+  return Boolean(entry && entry.t.length >= TERM_SAFE_DAYS);
+}
+
+/** Heute schon einmal gewusst? */
+export function termKnownToday(key) {
+  const entry = ps.terms.get(key);
+  return Boolean(entry && entry.t.includes(today()));
+}
+
+/**
+ * Speichert eine Begriffs-Bewertung.
+ * „ja“: heutiger Tag zählt (einmal pro Tag). „halb“: nur gezählt.
+ * „nein“: der zuletzt gezählte Tag fällt weg, der Begriff rückt eine Stufe zurück.
+ */
+export function recordTerm(key, rating) {
+  const before = ps.terms.get(key);
+  const entry = before ? { ...before, t: before.t.slice() } : { t: [], z: '', r: 0, h: 0, w: 0 };
+  const day = today();
+  if (rating === 'ja') {
+    if (!entry.t.includes(day)) entry.t = [...entry.t, day].sort().slice(-TERM_KEEP_DAYS);
+    entry.r += 1;
+  } else if (rating === 'halb') {
+    entry.h += 1;
+  } else {
+    entry.t = entry.t.slice(0, -1);
+    entry.w += 1;
+  }
+  entry.z = new Date().toISOString();
+  ps.terms.set(key, entry);
+  ps.pendingTerms.add(key);
+  persist();
+  scheduleSave();
+  return entry;
 }
 
 /**

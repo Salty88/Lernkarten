@@ -1,0 +1,564 @@
+/**
+ * glossar-flash.js
+ *
+ * Glossar-Flash im Reiter „Üben“: Begriffe aus den Glossaren der Merker
+ * auswendig lernen, in kleinen Runden je Thema.
+ *
+ *  1. Begriff sehen, 5 Sekunden nachdenken (Aufdecken erst danach möglich)
+ *  2. Bedeutung und „Wofür“ aufdecken
+ *  3. Selbst bewerten: nicht, halb, gewusst
+ *  4. 5 Sekunden nachlesen, dann weiter
+ *
+ * „Nicht“ kommt in derselben Runde nach wenigen Begriffen wieder, „halb“ etwas
+ * später. Die Runde endet, wenn jeder Begriff einmal gewusst war. Ein Begriff
+ * ist sicher, wenn er an drei verschiedenen Tagen gewusst war. Ab dem zweiten
+ * Tag wechselt die Richtung: Bedeutung sehen, Begriff nennen.
+ * Gleich benannte Begriffe eines Fachs zählen als ein Begriff.
+ */
+
+import { el, button, plural, norm } from './ui.js';
+import { renderInline, plainText } from './richtext.js';
+import { startThinkTimer } from './think-timer.js';
+import { store, fachLabel, fachName, FAECHER } from './wissen-data.js';
+import { fachIcon } from './fach-sheet.js';
+import { getTerm, isTermSafe, termKnownToday, recordTerm, TERM_SAFE_DAYS } from './progress.js';
+
+export const FLASH_THINK_SECONDS = 5;
+export const FLASH_READ_SECONDS = 5;
+export const FLASH_ROUND_SIZE = 10;
+const AGAIN_GAP = 3; // „nicht“: nach so vielen Begriffen wieder
+const HALF_GAP = 6; // „halb“: etwas später wieder
+const PREFS_KEY = 'lernkartei.flash';
+const ALL = '__all__';
+
+const $ = (id) => document.getElementById(id);
+
+const fl = {
+  fach: ALL,
+  theme: null, // ausgewähltes Thema (Objekt aus collectThemes)
+  repeat: false, // Wiederholungsrunde trotz „heute erledigt“
+  queue: [],
+  roundKeys: [],
+  missed: new Set(), // nicht auf Anhieb gewusst
+  current: null, // { item, dir, phase, rating }
+  timer: null,
+  view: 'pick', // pick | run | done
+  lastTheme: null,
+};
+
+/* ------------------------------------------------------------------ */
+/* Daten                                                               */
+/* ------------------------------------------------------------------ */
+
+/** Schlüssel eines Begriffs: Fach und normalisierter Name. */
+export function termKey(fach, begriff) {
+  return `${fach}|${norm(begriff).replace(/\s+/g, ' ').trim()}`;
+}
+
+/** Themen (Miniblöcke) mit Glossar, je Begriff einmal. */
+function collectThemes() {
+  const themes = [];
+  for (const merker of store.merker) {
+    for (const block of merker.bloecke) {
+      const seen = new Set();
+      const items = [];
+      for (const g of block.glossar || []) {
+        const key = termKey(merker.fach, g.begriff);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        items.push({ key, g, merker, block });
+      }
+      if (!items.length) continue;
+      themes.push({ id: `${merker.id}|${block.id}`, fach: merker.fach, merker, block, items });
+    }
+  }
+  return themes;
+}
+
+function themesFor(fach) {
+  return collectThemes().filter((t) => fach === ALL || t.fach === fach);
+}
+
+/** Begriffe eines Fachs (gleich benannte einmal gezählt). */
+function uniqueKeys(themes) {
+  return new Set(themes.flatMap((t) => t.items.map((i) => i.key)));
+}
+
+function themeStats(theme) {
+  const keys = theme.items.map((i) => i.key);
+  const safe = keys.filter(isTermSafe).length;
+  const open = keys.filter((k) => !isTermSafe(k) && !termKnownToday(k)).length;
+  return { total: keys.length, safe, open };
+}
+
+/** Fach-Auswahl im Flash-Modus: Anzahl der Begriffe je Fach. */
+export function flashFachOptions() {
+  const themes = collectThemes();
+  const present = new Set(themes.map((t) => t.fach));
+  const extra = [...present].filter((k) => k.startsWith('x:')).sort((a, b) => a.localeCompare(b, 'de'));
+  return [ALL, ...FAECHER.map((f) => f.id), ...extra].map((key) => ({
+    key,
+    kurz: key === ALL ? 'Alle Fächer' : fachLabel(key),
+    name: key === ALL ? '' : fachName(key),
+    count: uniqueKeys(key === ALL ? themes : themes.filter((t) => t.fach === key)).size,
+    empty: key !== ALL && !present.has(key),
+  }));
+}
+
+/** Text ohne Kennzeichen wie [Ergänzung]. */
+function bare(text) {
+  return plainText(String(text || '')).replace(/^\s*\[(Ergänzung|Korrektur)\]\s*/i, '').trim();
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Rückwärts-Richtung: den gesuchten Begriff in der Bedeutung verdecken. */
+function maskTerm(text, item) {
+  let result = bare(text);
+  const names = [item.g.begriff, ...(item.g.kuerzel || []), ...(item.g.synonyme || [])]
+    .map((n) => n.replace(/\s*\(.*?\)\s*/g, ' ').trim())
+    .filter((n) => n.length >= 3)
+    .sort((a, b) => b.length - a.length);
+  for (const name of names) result = result.replace(new RegExp(escapeRe(name), 'gi'), '…');
+  return result;
+}
+
+/* ------------------------------------------------------------------ */
+/* Einstellungen pro Gerät                                             */
+/* ------------------------------------------------------------------ */
+
+function loadPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+    if (typeof p.lastTheme === 'string') fl.lastTheme = p.lastTheme;
+  } catch {
+    /* Standardwerte */
+  }
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ lastTheme: fl.lastTheme }));
+  } catch {
+    /* nur Komfort */
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Runde                                                               */
+/* ------------------------------------------------------------------ */
+
+function shuffle(items) {
+  const result = items.slice();
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+/** Offene Begriffe eines Themas: begonnene zuerst, dann neue in Glossar-Reihenfolge. */
+function openItems(theme, repeat) {
+  if (repeat) return theme.items.slice();
+  const open = theme.items.filter((i) => !isTermSafe(i.key) && !termKnownToday(i.key));
+  const started = open.filter((i) => getTerm(i.key));
+  return [...started, ...open.filter((i) => !getTerm(i.key))];
+}
+
+function startTheme(theme, { repeat = false } = {}) {
+  stopTimer();
+  fl.theme = theme;
+  fl.repeat = repeat;
+  fl.lastTheme = theme.id;
+  savePrefs();
+  const items = openItems(theme, repeat).slice(0, FLASH_ROUND_SIZE);
+  if (!items.length) {
+    fl.view = 'done';
+    fl.queue = [];
+    fl.roundKeys = [];
+    render();
+    return;
+  }
+  fl.queue = shuffle(items);
+  fl.roundKeys = items.map((i) => i.key);
+  fl.missed = new Set();
+  fl.view = 'run';
+  nextItem();
+}
+
+/** Richtung: am ersten Tag Begriff → Bedeutung, danach abwechselnd. */
+function directionFor(item) {
+  const entry = getTerm(item.key);
+  const days = entry ? entry.t.length : 0;
+  return days % 2 === 1 ? 'rueck' : 'vor';
+}
+
+function nextItem() {
+  stopTimer();
+  const item = fl.queue.shift();
+  if (!item) {
+    fl.current = null;
+    fl.view = 'done';
+    render();
+    return;
+  }
+  fl.current = { item, dir: directionFor(item), phase: 'denken', rating: null, startedAt: Date.now() };
+  render();
+  window.scrollTo(0, 0);
+}
+
+function reveal() {
+  const cur = fl.current;
+  if (!cur || cur.phase !== 'denken' || !cur.ready) return;
+  stopTimer();
+  cur.phase = 'bewerten';
+  render();
+}
+
+function rate(rating) {
+  const cur = fl.current;
+  if (!cur || cur.phase !== 'bewerten') return;
+  cur.rating = rating;
+  cur.entry = recordTerm(cur.item.key, rating);
+  if (rating !== 'ja') {
+    fl.missed.add(cur.item.key);
+    const gap = rating === 'nein' ? AGAIN_GAP : HALF_GAP;
+    fl.queue.splice(Math.min(gap, fl.queue.length), 0, cur.item);
+  }
+  cur.phase = 'nachlesen';
+  cur.startedAt = Date.now();
+  cur.ready = false;
+  render();
+}
+
+function next() {
+  const cur = fl.current;
+  if (!cur || cur.phase !== 'nachlesen' || !cur.ready) return;
+  nextItem();
+}
+
+function stopTimer() {
+  if (fl.timer) fl.timer.stop();
+  fl.timer = null;
+}
+
+/** Sperrt einen Knopf für eine Wartezeit und füllt ihn dabei sichtbar. */
+function runLock(btn, seconds, waitingLabel, readyLabel) {
+  const cur = fl.current;
+  const fill = btn.querySelector('.flash-lock-fill');
+  const label = btn.querySelector('.flash-lock-label');
+  if (cur.ready) {
+    btn.disabled = false;
+    fill.style.width = '100%';
+    label.textContent = readyLabel;
+    return;
+  }
+  btn.disabled = true;
+  fl.timer = startThinkTimer({
+    startedAt: cur.startedAt,
+    seconds,
+    onTick: (remaining, share) => {
+      fill.style.width = `${Math.round((1 - share) * 100)}%`;
+      label.textContent = `${waitingLabel} ${remaining}`;
+    },
+    onDone: () => {
+      fl.timer = null;
+      cur.ready = true;
+      btn.disabled = false;
+      fill.style.width = '100%';
+      label.textContent = readyLabel;
+      btn.classList.add('is-ready');
+    },
+  });
+}
+
+function lockButton(id, className) {
+  const btn = el('button', `btn flash-lock ${className}`);
+  btn.type = 'button';
+  btn.id = id;
+  btn.append(el('span', 'flash-lock-fill'), el('span', 'flash-lock-label'));
+  return btn;
+}
+
+/* ------------------------------------------------------------------ */
+/* Darstellung                                                         */
+/* ------------------------------------------------------------------ */
+
+function render() {
+  const root = $('flash-view');
+  if (!root || root.hidden) return;
+  stopTimer(); // eine laufende Sperre startet beim Neuzeichnen mit derselben Startzeit neu
+  if (fl.view === 'run' && fl.current) renderRun(root);
+  else if (fl.view === 'done' && fl.theme) renderDone(root);
+  else renderPick(root);
+}
+
+function progressBar(share) {
+  const track = el('div', 'flash-meter');
+  const fill = el('div', 'flash-meter-fill');
+  fill.style.width = `${Math.round(share * 100)}%`;
+  track.append(fill);
+  return track;
+}
+
+function renderPick(root) {
+  stopTimer();
+  fl.view = 'pick';
+  const themes = themesFor(fl.fach);
+  const head = el('div', 'flash-intro');
+  head.append(
+    el('h2', 'flash-title', '⚡ Glossar-Flash'),
+    el('p', 'flash-lead', `Begriffe auswendig lernen: Begriff sehen, ${FLASH_THINK_SECONDS} Sekunden nachdenken, aufdecken, bewerten, ${FLASH_READ_SECONDS} Sekunden nachlesen. Sicher ist ein Begriff nach ${TERM_SAFE_DAYS} Tagen.`),
+  );
+
+  if (!themes.length) {
+    const empty = el('div', 'empty-state flash-empty');
+    empty.append(
+      el('span', 'empty-icon', '📚'),
+      el('p', 'empty-title', fl.fach === ALL ? 'Noch keine Glossare' : `In ${fachLabel(fl.fach)} gibt es noch kein Glossar`),
+      el('p', 'empty-text', 'Importiere einen Merker im Reiter „Wissen“. Seine Glossare erscheinen dann hier.'),
+    );
+    root.replaceChildren(head, empty);
+    return;
+  }
+
+  const keys = uniqueKeys(themes);
+  const safeCount = [...keys].filter(isTermSafe).length;
+  const summary = el('div', 'flash-summary');
+  summary.append(el('p', 'flash-summary-text', `${fl.fach === ALL ? 'Alle Fächer' : fachLabel(fl.fach)}: ${safeCount} von ${plural(keys.size, 'Begriff', 'Begriffen')} sicher`), progressBar(keys.size ? safeCount / keys.size : 0));
+
+  const parts = [head, summary];
+  const last = themes.find((t) => t.id === fl.lastTheme);
+  if (last && themeStats(last).open) {
+    const resume = button('btn btn-primary flash-resume', `Weiter mit „${last.block.titel}“`, () => startTheme(last));
+    resume.id = 'flash-resume';
+    parts.push(resume);
+  }
+
+  // Nach Merker gruppiert
+  const groups = new Map();
+  for (const theme of themes) {
+    if (!groups.has(theme.merker.id)) groups.set(theme.merker.id, []);
+    groups.get(theme.merker.id).push(theme);
+  }
+  const list = el('div', 'flash-groups');
+  for (const group of groups.values()) {
+    const { merker } = group[0];
+    const section = el('section', 'flash-group');
+    const title = el('h3', 'flash-group-title');
+    if (fl.fach === ALL) title.append(el('span', 'flash-group-fach', `${fachIcon(merker.fach)} ${fachLabel(merker.fach)}`));
+    title.append(el('span', null, merker.titel + (merker.teil ? ` · ${merker.teil}` : '')));
+    section.append(title);
+    for (const theme of group) {
+      const stats = themeStats(theme);
+      const row = button(`flash-theme${stats.safe === stats.total ? ' is-safe' : ''}`, null, () => startTheme(theme));
+      row.dataset.theme = theme.id;
+      const info = el('span', 'flash-theme-info');
+      info.append(el('span', 'flash-theme-name', theme.block.titel), progressBar(stats.safe / stats.total));
+      const meta = el('span', 'flash-theme-meta');
+      meta.append(
+        el('span', 'flash-theme-safe', `${stats.safe}/${stats.total} sicher`),
+        el('span', 'flash-theme-open', stats.open ? `${stats.open} offen` : stats.safe === stats.total ? '✓ fertig' : '✓ heute'),
+      );
+      row.append(info, meta);
+      section.append(row);
+    }
+    list.append(section);
+  }
+  parts.push(list);
+  root.replaceChildren(...parts);
+}
+
+function renderRun(root) {
+  const cur = fl.current;
+  const { item, dir, phase } = cur;
+  const total = fl.roundKeys.length;
+  const pendingKeys = new Set(fl.queue.map((i) => i.key));
+  if (!(phase === 'nachlesen' && cur.rating === 'ja')) pendingKeys.add(item.key);
+  const doneCount = total - pendingKeys.size;
+
+  const top = el('div', 'flash-top');
+  const back = button('btn btn-small btn-secondary', '‹ Themen', () => quitRound());
+  back.id = 'flash-quit';
+  top.append(back, el('span', 'flash-count', `${doneCount} / ${total} gewusst`));
+  const meter = progressBar(total ? doneCount / total : 0);
+  meter.classList.add('flash-round-meter');
+
+  const card = el('article', `flash-card flash-${dir}`);
+  card.id = 'flash-card';
+  card.dataset.phase = phase;
+  const tags = el('div', 'card-tags');
+  tags.append(el('span', 'tag tag-fach', fachLabel(item.merker.fach)), el('span', 'tag', item.block.titel));
+  const entry = getTerm(item.key);
+  const days = entry ? entry.t.length : 0;
+  tags.append(el('span', 'tag tag-stage', isTermSafe(item.key) ? '✓ sicher' : days ? `Tag ${days} von ${TERM_SAFE_DAYS}` : 'Neu'));
+  card.append(tags);
+
+  if (dir === 'vor') {
+    card.append(el('span', 'face-label', 'Begriff'), el('p', 'flash-front', item.g.begriff));
+  } else {
+    card.append(el('span', 'face-label', 'Welcher Begriff ist gemeint?'), el('p', 'flash-front flash-front-text', maskTerm(item.g.kurz, item) || '…'));
+  }
+
+  if (phase !== 'denken') {
+    const answer = el('div', 'flash-answer');
+    answer.id = 'flash-answer';
+    if (dir === 'vor') {
+      const main = el('p', 'flash-main');
+      main.append(renderInline(item.g.kurz));
+      answer.append(el('span', 'face-label', 'Bedeutung'), main);
+    } else {
+      answer.append(el('span', 'face-label', 'Begriff'), el('p', 'flash-main flash-main-term', item.g.begriff));
+    }
+    const extra = [...(item.g.kuerzel || []), ...(item.g.synonyme || [])];
+    if (extra.length) answer.append(el('p', 'flash-alias', `Auch: ${extra.join(', ')}`));
+    if (item.g.funktion) {
+      const sub = el('p', 'flash-sub');
+      sub.append(renderInline(item.g.funktion));
+      answer.append(el('span', 'face-label', 'Wofür'), sub);
+    }
+    card.append(answer);
+  }
+
+  const actions = el('div', 'flash-actions');
+  if (phase === 'denken') {
+    const btn = lockButton('flash-reveal', 'btn-primary');
+    btn.addEventListener('click', reveal);
+    actions.append(btn);
+    card.addEventListener('click', reveal);
+    root.replaceChildren(top, meter, card, actions, keyHint('Leertaste: aufdecken'));
+    runLock(btn, FLASH_THINK_SECONDS, 'Nachdenken …', 'Aufdecken');
+    return;
+  }
+  if (phase === 'bewerten') {
+    const rateRow = el('div', 'flash-rate');
+    const make = (rating, cls, text) => {
+      const b = button(`btn ${cls}`, text, () => rate(rating));
+      b.dataset.rating = rating;
+      return b;
+    };
+    rateRow.append(make('nein', 'btn-again', '✗ Nicht'), make('halb', 'btn-secondary flash-half', '≈ Halb'), make('ja', 'btn-known', '✓ Gewusst'));
+    actions.append(rateRow);
+    root.replaceChildren(top, meter, card, actions, keyHint('1: Nicht · 2: Halb · 3: Gewusst'));
+    return;
+  }
+  // nachlesen
+  const result = el('p', `flash-result flash-result-${cur.rating}`);
+  result.id = 'flash-result';
+  const newDays = cur.entry ? cur.entry.t.length : 0;
+  result.textContent =
+    cur.rating === 'ja'
+      ? newDays >= TERM_SAFE_DAYS
+        ? '✓ Gewusst. Der Begriff ist jetzt sicher.'
+        : `✓ Gewusst. Tag ${newDays} von ${TERM_SAFE_DAYS}.`
+      : cur.rating === 'halb'
+        ? '≈ Halb. Kommt in dieser Runde noch einmal.'
+        : '✗ Nicht gewusst. Kommt gleich noch einmal.';
+  const btn = lockButton('flash-next', 'btn-primary');
+  btn.addEventListener('click', next);
+  actions.append(result, btn);
+  root.replaceChildren(top, meter, card, actions, keyHint('Leertaste: weiter'));
+  runLock(btn, FLASH_READ_SECONDS, 'Nachlesen …', 'Weiter ›');
+}
+
+function keyHint(text) {
+  return el('p', 'keyboard-hint flash-keys', text);
+}
+
+function renderDone(root) {
+  stopTimer();
+  const theme = fl.theme;
+  const stats = themeStats(theme);
+  const box = el('div', 'empty-state flash-done');
+  box.id = 'flash-done';
+  const actions = el('div', 'form-actions empty-actions');
+  const answered = fl.roundKeys.length;
+  if (answered) {
+    const first = answered - [...fl.missed].filter((k) => fl.roundKeys.includes(k)).length;
+    box.append(
+      el('span', 'empty-icon', '🎉'),
+      el('p', 'empty-title', 'Runde geschafft!'),
+      el('p', 'empty-text', `${plural(answered, 'Begriff', 'Begriffe')}, davon ${first} auf Anhieb gewusst. „${theme.block.titel}“: ${stats.safe} von ${stats.total} sicher.`),
+    );
+  } else {
+    box.append(
+      el('span', 'empty-icon', stats.safe === stats.total ? '🏆' : '☕'),
+      el('p', 'empty-title', stats.safe === stats.total ? 'Alle Begriffe sicher' : 'Für heute erledigt'),
+      el('p', 'empty-text', stats.safe === stats.total ? `Alle ${stats.total} Begriffe in „${theme.block.titel}“ sind sicher.` : `Alle offenen Begriffe in „${theme.block.titel}“ waren heute schon dran. Morgen zählt der nächste Tag.`),
+    );
+  }
+  if (stats.open) {
+    const more = button('btn btn-primary', `Nächste Runde (${stats.open} offen)`, () => startTheme(theme));
+    more.id = 'flash-more';
+    actions.append(more);
+  }
+  actions.append(
+    button('btn btn-secondary', 'Trotzdem wiederholen', () => startTheme(theme, { repeat: true })),
+    button(`btn ${stats.open ? 'btn-secondary' : 'btn-primary'}`, 'Anderes Thema', () => quitRound()),
+  );
+  box.append(actions);
+  root.replaceChildren(box);
+}
+
+function quitRound() {
+  stopTimer();
+  fl.current = null;
+  fl.queue = [];
+  fl.view = 'pick';
+  render();
+}
+
+/* ------------------------------------------------------------------ */
+/* Schnittstelle zu practice.js                                        */
+/* ------------------------------------------------------------------ */
+
+/** Zeigt den Flash (fach: Fach-Schlüssel oder „__all__“). */
+export function showFlash(fach) {
+  const root = $('flash-view');
+  root.hidden = false;
+  if (fach !== fl.fach) {
+    fl.fach = fach;
+    if (fl.view !== 'run' || (fl.theme && fach !== ALL && fl.theme.fach !== fach)) quitRound();
+  }
+  render();
+}
+
+export function hideFlash() {
+  stopTimer();
+  const root = $('flash-view');
+  if (root) root.hidden = true;
+}
+
+/** Nach Datenänderungen: laufende Karte nicht stören, Auswahl aktualisieren. */
+export function refreshFlash() {
+  const root = $('flash-view');
+  if (!root || root.hidden) return;
+  if (fl.view === 'run' && fl.current) {
+    // Thema gelöscht oder umbenannt: Runde beenden
+    if (!collectThemes().some((t) => t.id === fl.theme.id)) quitRound();
+    return;
+  }
+  render();
+}
+
+/** Tastatur: Leertaste/Enter aufdecken bzw. weiter, 1–3 bewerten. */
+export function handleFlashKey(event) {
+  const cur = fl.current;
+  if (fl.view !== 'run' || !cur) return false;
+  const key = event.key;
+  const onControl = event.target instanceof HTMLElement && event.target.closest('button, a, select') !== null;
+  if ((key === ' ' || key === 'Enter') && !onControl) {
+    if (cur.phase === 'denken') reveal();
+    else if (cur.phase === 'nachlesen') next();
+    return true;
+  }
+  if (cur.phase === 'bewerten' && ['1', '2', '3'].includes(key)) {
+    rate({ 1: 'nein', 2: 'halb', 3: 'ja' }[key]);
+    return true;
+  }
+  return false;
+}
+
+export function initFlash() {
+  loadPrefs();
+}

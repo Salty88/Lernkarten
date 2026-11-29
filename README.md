@@ -9,6 +9,7 @@ Die App ist eine reine statische Website ohne Backend und ohne Build-Schritt. Al
   - **Fach als Schwerpunkt:** Leiste mit allen Fächern (VWL/BWL, ReWe, FiInv, MPA, OrgUF, PM, IKT) samt Anzahl; „Alle Fächer“ mischt. Das Fach steht bei jeder Karte und in der Fortschrittsleiste.
   - **Heute fällig** (Leitner-System): fällige Karten plus neue Karten bis zum Tageslimit, innerhalb der Auswahl bewusst nach Themen gemischt. Richtig: eine Stufe weiter (wieder fällig nach 1, 2, 4, 8, 16 Tagen). Falsch: zurück in Stufe 1, morgen erneut und in der Sitzung am Ende noch einmal.
   - **Freies Üben** mit zusätzlichem Themenfilter.
+  - **⚡ Flash (Glossar-Flash):** Begriffe aus den Glossaren der Merker auswendig lernen, je Thema in Runden zu höchstens 10 Begriffen. Begriff sehen, 5 Sekunden nachdenken, aufdecken (Bedeutung und Wofür), selbst bewerten (Nicht, Halb, Gewusst), 5 Sekunden nachlesen. „Nicht“ kommt nach 3 Begriffen wieder, „Halb“ nach 6; die Runde endet, wenn jeder Begriff einmal gewusst war. Sicher ist ein Begriff nach 3 verschiedenen Tagen; ab dem zweiten Tag wechselt die Richtung (Bedeutung sehen, Begriff nennen). Gleich benannte Begriffe eines Fachs zählen einmal. Der Fortschritt liegt getrennt in `lernstand/<name>-begriffe.json`.
   - **Übungsformen:** Multiple Choice (Begriff → Erklärung), Begriff erkennen (Erklärung → Begriff), Klassisch (umdrehen, selbst bewerten). „Gemischt“ wählt je nach Lernstand: neue Karten eher Multiple Choice, sichere eher klassisch. Falsche Antwortmöglichkeiten stammen aus demselben Thema.
   - **Übungsplan:** neue Karten pro Tag und Karten pro Sitzung einstellbar (pro Gerät).
 - **Erstellen:** Register aller Karten mit Kartenzahl, Fach-Knopf („ReWe ▼“), Suche nach Text oder Nummer und Buchstabenleiste A–Z (leere Buchstaben ausgegraut, Antippen springt). Einsortiert wird nach dem eigentlichen Begriff („Erkläre den Begriff: Bilanz“ steht unter B). „＋ Neue Karte“ öffnet das Formular als Blatt von unten; Bearbeiten und Löschen (mit „Rückgängig“ im Hinweis) direkt am Eintrag.
@@ -48,6 +49,7 @@ js/theme.js           Darstellung Hell/Dunkel/Automatisch
 js/wissen.js          Oberfläche des Nachschlagewerks (Themen, Register, Eigene, Suche, Import)
 js/luecken.js         Reiter „Lücken“: prüfen, Lernkarte erstellen oder verknüpfen, offene Lücken
 js/practice.js        Reiter „Üben“: Tagesauswahl, Mischen, Übungsformen, Tipps und Verweise
+js/glossar-flash.js   Glossar-Flash im Reiter „Üben“: Begriffe je Thema auswendig lernen
 js/progress.js        Lernstand (Leitner) in lernstand.json, konfliktsicher über mehrere Geräte
 js/merker-text.js     Merker aus dem einfachen Textformat erzeugen (Import)
 js/skript-text.js     Skripte im Textformat lesen und schreiben, PDF-Text aufräumen

@@ -2921,3 +2921,219 @@ details.gap-suggestions > summary { cursor: pointer; margin-bottom: 8px; }
 .sk-ed-add { width: 100%; }
 .sk-ed-actions { position: sticky; bottom: 0; z-index: 2; margin-top: 10px; padding: 10px 0 4px; background: var(--surface); box-shadow: 0 -8px 12px -8px rgba(0, 0, 0, 0.12); }
 .sk-ed-actions .btn { flex: 1; }
+
+/* ==================================================================
+   Glossar-Flash (Reiter „Üben“, Modus „⚡ Flash“)
+   ================================================================== */
+
+.flash {
+  width: 100%;
+  max-width: 620px;
+  margin: 0 auto;
+}
+
+.flash-intro { margin-bottom: 14px; }
+.flash-title { margin: 0 0 6px; font-size: 1.25rem; }
+.flash-lead { margin: 0; color: var(--muted); font-size: 0.92rem; line-height: 1.45; }
+
+.flash-meter {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.flash-meter-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width 0.3s ease;
+}
+
+.flash-summary {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.flash-summary-text { margin: 0 0 8px; font-weight: 600; }
+.flash-resume { width: 100%; margin-bottom: 16px; }
+
+.flash-group { margin-bottom: 18px; }
+
+.flash-group-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+}
+
+.flash-group-fach { color: var(--muted); font-weight: 600; }
+
+.flash-theme {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+
+.flash-theme:hover { filter: brightness(var(--hover-brightness)); }
+.flash-theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.flash-theme-info { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-width: 0; }
+.flash-theme-name { font-weight: 600; overflow-wrap: anywhere; }
+
+.flash-theme-meta {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.flash-theme-safe { font-weight: 600; color: var(--text); }
+.flash-theme.is-safe .flash-theme-safe { color: var(--success-strong); }
+
+/* ---------- Runde ---------- */
+
+.flash-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.flash-count { font-size: 0.88rem; font-weight: 600; color: var(--muted); }
+.flash-round-meter { margin-bottom: 14px; }
+
+.flash-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 220px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.flash-card[data-phase="denken"] { cursor: pointer; }
+.flash-card .card-tags { margin-bottom: 6px; }
+.flash-card .face-label { margin: 0; }
+
+.flash-front {
+  margin: 0 0 4px;
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.flash-front-text { font-size: 1.15rem; font-weight: 600; color: var(--text); }
+
+.flash-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+}
+
+.flash-card[data-phase="bewerten"] .flash-answer { animation: flash-in 0.25s ease; }
+
+.flash-main { margin: 0 0 8px; font-size: 1.1rem; line-height: 1.45; }
+.flash-main-term { font-size: 1.4rem; font-weight: 700; color: var(--accent); }
+.flash-alias { margin: -4px 0 8px; font-size: 0.85rem; color: var(--muted); }
+.flash-sub { margin: 0; color: var(--muted); line-height: 1.45; }
+
+@keyframes flash-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+.flash-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.flash-rate {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.flash-rate .btn { min-height: 52px; padding-left: 8px; padding-right: 8px; }
+
+.flash-lock {
+  position: relative;
+  min-height: 52px;
+  overflow: hidden;
+}
+
+.flash-lock-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  background: rgba(255, 255, 255, 0.22);
+  transition: width 0.25s linear;
+  pointer-events: none;
+}
+
+.flash-lock-label { position: relative; }
+
+.flash-lock:disabled {
+  opacity: 1;
+  cursor: wait;
+  filter: saturate(0.6);
+}
+
+.flash-lock.is-ready .flash-lock-fill { background: transparent; }
+
+.flash-result {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  text-align: center;
+}
+
+.flash-result-ja { background: var(--success-soft); color: var(--success-strong); }
+.flash-result-halb { background: var(--surface-2); color: var(--warn); }
+.flash-result-nein { background: var(--danger-soft); color: var(--danger-strong); }
+.flash-keys { text-align: center; }
+
+@media (prefers-reduced-motion: reduce) {
+  .flash-card[data-phase="bewerten"] .flash-answer { animation: none; }
+  .flash-lock-fill,
+  .flash-meter-fill { transition: none; }
+}
+
+/* Kopf im Üben mit drei Modi (Heute, Frei, Flash): passt auch auf schmale Handys in eine Zeile */
+.practice-head { gap: 8px; }
+.practice-head .fach-btn { flex: 0 1 auto; min-width: 0; padding: 8px 12px; gap: 6px; }
+#practice-mode .seg { padding: 6px 10px; }
+@media (max-width: 380px) {
+  #practice-mode .seg { padding: 6px 8px; }
+  .practice-head .fach-btn { padding: 8px 10px; }
+}

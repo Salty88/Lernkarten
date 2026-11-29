@@ -3137,3 +3137,45 @@ details.gap-suggestions > summary { cursor: pointer; margin-bottom: 8px; }
   #practice-mode .seg { padding: 6px 8px; }
   .practice-head .fach-btn { padding: 8px 10px; }
 }
+
+/* ---------- Glossar-Flash im Vollbild (Runde und Durchlauf) ---------- */
+
+.flash-start-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.flash-start-row .flash-resume { flex: 1 1 220px; width: auto; margin-bottom: 0; }
+.flash-start-row .flash-auto-btn { flex: 1 1 140px; min-height: 48px; }
+
+body.flash-immersive { overflow: hidden; }
+body.flash-immersive .practice-sticky,
+body.flash-immersive .bottom-nav { display: none !important; }
+
+body.flash-immersive #flash-view {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  max-width: none;
+  margin: 0;
+  padding: calc(env(safe-area-inset-top) + 14px) calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 14px) calc(env(safe-area-inset-left) + 16px);
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+body.flash-immersive #flash-view > * {
+  width: 100%;
+  max-width: 760px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+body.flash-immersive .flash-card { flex: 1 0 auto; justify-content: center; min-height: 45vh; padding: clamp(20px, 4vw, 48px); }
+body.flash-immersive .flash-front { font-size: clamp(1.8rem, 6vw, 3.2rem); }
+body.flash-immersive .flash-front-text { font-size: clamp(1.25rem, 3.6vw, 2rem); }
+body.flash-immersive .flash-main { font-size: clamp(1.15rem, 3.2vw, 1.75rem); }
+body.flash-immersive .flash-main-term { font-size: clamp(1.5rem, 4.6vw, 2.6rem); }
+body.flash-immersive .flash-sub { font-size: clamp(1rem, 2.4vw, 1.3rem); }
+body.flash-immersive .flash-done { margin-top: auto; margin-bottom: auto; }
+
+.flash-auto-card { cursor: pointer; }
+.flash-lock.is-paused { filter: saturate(0.25); cursor: pointer; }
+#flash-auto-bar { cursor: pointer; }

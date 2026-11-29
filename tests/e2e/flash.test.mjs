@@ -24,6 +24,8 @@ try {
 
   await page.locator('.flash-theme').first().click();
   await run(200);
+  const immersive = () => page.evaluate(() => document.body.classList.contains('flash-immersive'));
+  check('Runde im Vollbild: Kopf und Menü ausgeblendet', (await immersive()) && !(await page.isVisible('.bottom-nav')) && !(await page.isVisible('#practice-fach-btn')));
   check('Runde startet mit Denkzeit', (await phase()) === 'denken' && (await page.textContent('#flash-think')).includes('Nachdenken'));
   check('Kein Aufdecken-Knopf', (await page.locator('#flash-view button:has-text("Aufdecken")').count()) === 0);
   check('Begriff vorne, Antwort verdeckt', (await page.textContent('#flash-card .face-label')) === 'Begriff' && (await page.locator('#flash-answer').count()) === 0);
@@ -66,7 +68,34 @@ try {
 
   await page.click('#flash-done .btn:has-text("Anderes Thema")');
   await run(200);
+  check('Vollbild endet beim Verlassen', !(await immersive()) && (await page.isVisible('.bottom-nav')));
   check('Thema heute erledigt', (await page.locator('.flash-theme').first().textContent()).includes('✓ heute'));
+
+  // Durchlauf: läuft von selbst, Pause per Antippen, zählt nicht
+  const savedBefore = repo.text(file);
+  await page.click('#flash-auto-start');
+  await run(200);
+  const autoCount = () => page.textContent('#flash-view .flash-count');
+  check('Durchlauf startet im Vollbild', (await immersive()) && (await phase()) === 'denken' && (await autoCount()).includes('1 / 4'), await autoCount());
+  check('Durchlauf ohne Bewerten', (await page.locator('.flash-rate').count()) === 0);
+  await run(5200);
+  check('Antwort erscheint von selbst', (await phase()) === 'nachlesen' && (await page.isVisible('#flash-answer')));
+  await run(5200);
+  check('Nächster Begriff von selbst', (await phase()) === 'denken' && (await autoCount()).includes('2 / 4'), await autoCount());
+  await page.click('#flash-card');
+  await run(12000);
+  check('Antippen pausiert', (await autoCount()).includes('2 / 4') && (await page.textContent('#flash-auto-bar')).includes('Pause'));
+  await page.keyboard.press(' ');
+  await run(5200);
+  check('Leertaste setzt fort', (await phase()) === 'nachlesen');
+  for (let i = 0; i < 6; i++) await run(5200);
+  check('Läuft endlos weiter (Runde 2)', (await autoCount()).includes('Runde 2'), await autoCount());
+  await page.keyboard.press('Escape');
+  await run(200);
+  check('Esc beendet Durchlauf und Vollbild', !(await immersive()) && (await page.locator('.flash-theme').count()) === 1);
+  await run(4000);
+  await page.waitForTimeout(500);
+  check('Durchlauf speichert keinen Lernstand', repo.text(file) === savedBefore);
 
   // Nächster Tag: Richtung wechselt (Bedeutung sehen, Begriff nennen)
   await page.clock.setSystemTime(Date.now() + 86400000);

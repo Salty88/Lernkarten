@@ -7,6 +7,12 @@ try {
   const { page, repo, errors } = app;
   const run = (ms) => page.clock.runFor(ms);
   const phase = () => page.getAttribute('#flash-card', 'data-phase');
+  // Das Wort „gewusst“ darf im Flash nirgends vorkommen; jede Ansicht wird mitgeschrieben
+  const wordHits = [];
+  const noWord = async (where) => {
+    const text = await page.evaluate(() => document.getElementById('flash-view').innerText);
+    if (/gewusst/i.test(text)) wordHits.push(`${where}: ${text.match(/.{0,30}gewusst.{0,20}/i)[0]}`);
+  };
 
   await page.click('#practice-mode .seg[data-mode="flash"]');
   await run(300);
@@ -64,27 +70,33 @@ try {
   await run(4400);
   check('Nach 4,7 s noch verdeckt', (await phase()) === 'denken' && (await page.locator('#flash-answer').count()) === 0);
   await run(600);
+  await noWord('Bewerten');
+  check('Bewerten-Knopf heißt „Sitzt“', (await page.textContent('.flash-rate [data-rating="ja"]')).includes('Sitzt'));
   check('Antwort erscheint nach 5 s von selbst', (await phase()) === 'bewerten' && (await page.isVisible('#flash-answer')) && (await page.textContent('#flash-answer')).includes('Bedeutung'));
 
   const firstTerm = (await page.textContent('.flash-front')).trim();
   await page.keyboard.press('1');
   await run(100);
-  check('Nicht gewusst: Hinweis und Nachlesen', (await phase()) === 'nachlesen' && (await page.textContent('#flash-result')).includes('noch einmal') && (await page.textContent('#flash-read')).includes('Nachlesen'));
+  await noWord('Nachlesen nach Nicht');
+  check('Nicht: Hinweis und Nachlesen', (await phase()) === 'nachlesen' && (await page.textContent('#flash-result')).includes('noch einmal') && (await page.textContent('#flash-read')).includes('Nachlesen'));
   await run(4500);
   check('Nachlesen läuft volle 5 s (nach 4,6 s noch da)', (await phase()) === 'nachlesen');
   await run(600);
   check('Nächster Begriff kommt von selbst', (await phase()) === 'denken');
 
-  // Rest der Runde: alles gewusst; der nicht gewusste Begriff kommt wieder
+  // Rest der Runde: alles „Sitzt“; der mit „Nicht“ bewertete Begriff kommt wieder
   const seen = [];
   for (let i = 0; i < 10 && (await page.locator('#flash-card').count()); i++) {
     seen.push((await page.textContent('.flash-front')).trim());
     await run(5200);
     await page.keyboard.press('3');
-    await run(5300);
+    await run(100);
+    await noWord('Nachlesen nach Sitzt');
+    await run(5200);
   }
-  check('Nicht gewusster Begriff kommt wieder', seen.includes(firstTerm) && seen.length === 4, JSON.stringify(seen));
-  check('Runde geschafft', (await page.isVisible('#flash-done')) && (await page.textContent('#flash-done')).includes('3 auf Anhieb'), await page.textContent('#flash-done').catch(() => ''));
+  check('Mit „Nicht“ bewerteter Begriff kommt wieder', seen.includes(firstTerm) && seen.length === 4, JSON.stringify(seen));
+  await noWord('Rundenabschluss');
+  check('Runde geschafft', (await page.isVisible('#flash-done')) && (await page.textContent('#flash-done')).includes('3 beim ersten Versuch'), await page.textContent('#flash-done').catch(() => ''));
 
   await run(4000);
   await page.waitForTimeout(800);
@@ -107,6 +119,7 @@ try {
   await run(200);
   const autoCount = () => page.textContent('#flash-view .flash-count');
   check('Durchlauf startet im Vollbild', (await immersive()) && (await phase()) === 'denken' && (await autoCount()).includes('1 / 4'), await autoCount());
+  await noWord('Durchlauf');
   check('Durchlauf ohne Bewerten', (await page.locator('.flash-rate').count()) === 0);
   await run(5200);
   check('Antwort erscheint von selbst', (await phase()) === 'nachlesen' && (await page.isVisible('#flash-answer')));
@@ -157,6 +170,8 @@ try {
   const m = home.manifest || {};
   check('Manifest für den Home-Bildschirm', m.display === 'standalone' && m.start_url === './' && m.scope === './' && Boolean(m.name), JSON.stringify(m));
   check('Apple-Angaben für den Home-Bildschirm', home.capable === 'yes' && home.title === 'Lernkartei', JSON.stringify(home));
+  await noWord('Themenliste');
+  check('Kein „gewusst“ im ganzen Flash', wordHits.length === 0, wordHits.join(' | '));
   check('Keine Fehler in der Konsole', errors.length === 0, errors.join(' | '));
 } finally {
   await app.close();
